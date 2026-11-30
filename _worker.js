@@ -9,6 +9,7 @@
 //   TRIAL_DAYS         optional, free days for new subscribers (default 30)
 //   FIRST_CHARGE_FROM  optional, no first charge before this time (default 2027-01-01T00:00:00+09:00)
 //   FREE_DAILY         optional, HERE calls per day for free users (default 300)
+//   OWNER_CODE         optional (secret), the owner's own code: always Pro, no payment (same idea as rigvant.com)
 // Optional KV binding KN_KV: counts free HERE calls per day.
 
 const STRIPE = 'https://api.stripe.com/v1/';
@@ -64,7 +65,15 @@ async function subInfo(env, subId, fresh) {
   cache.set(k, { t: Date.now(), v });
   return v;
 }
+// the owner's code (compared in constant time)
+function isOwner(env, code) {
+  const o = String(env.OWNER_CODE || '').trim(), c = String(code || '').trim();   // a pasted space or line break does not matter
+  if (o.length < 8 || c.length !== o.length) return false;
+  let d = 0; for (let i = 0; i < o.length; i++) d |= o.charCodeAt(i) ^ c.charCodeAt(i);
+  return d === 0;
+}
 async function whoPaid(env, request) {
+  if (isOwner(env, request.headers.get('x-kn-code'))) return { subId: 'owner', paid: true, status: 'owner' };
   const subId = await readCode(env, request.headers.get('x-kn-code'));
   if (!subId) return null;
   try { const v = await subInfo(env, subId); return v.paid ? { subId, ...v } : null; } catch (e) { return null; }
@@ -116,12 +125,14 @@ async function api(request, env, url) {
       const v = await subInfo(env, subId, true);
       return json({ code: await makeCode(env, subId), ...v, customer: undefined });
     }
+    if (p === '/api/me' && isOwner(env, request.headers.get('x-kn-code'))) return json({ paid: true, status: 'owner', owner: true });
     if (p === '/api/me') {
       const subId = await readCode(env, request.headers.get('x-kn-code'));
       if (!subId) return json({ paid: false, error: 'bad_code' });
       const v = await subInfo(env, subId, url.searchParams.get('fresh') === '1');
       return json({ ...v, customer: undefined });
     }
+    if (p === '/api/portal' && isOwner(env, request.headers.get('x-kn-code'))) return json({ error: 'owner' }, 400);
     if (p === '/api/portal' && request.method === 'POST') {
       const subId = await readCode(env, request.headers.get('x-kn-code'));
       if (!subId) return json({ error: 'bad_code' }, 401);
