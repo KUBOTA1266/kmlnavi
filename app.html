@@ -675,6 +675,8 @@ input[type=text]{width:100%;min-height:48px;border-radius:10px;border:1.5px soli
       { name: '淡色地図', layer: L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png', { maxZoom: 18, attribution: gsi }) },
       { name: 'OSM', layer: L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>' }) }
     ];
+    // the small map credits (Leaflet, OpenStreetMap…) open in a new tab, so this page and its work stay put
+    document.addEventListener('click', function (e) { var a = e.target.closest && e.target.closest('.leaflet-control-attribution a'); if (a) { a.target = '_blank'; a.rel = 'noopener'; } }, true);
     S.map = L.map('map', { zoomControl: false, preferCanvas: true, attributionControl: false }).setView([36.06, 136.22], 9);
     S.attr = L.control.attribution({ position: 'topleft' }).addTo(S.map);
     try { if (S.attr.getContainer && $('attrBox')) $('attrBox').appendChild(S.attr.getContainer()); } catch (e) {}

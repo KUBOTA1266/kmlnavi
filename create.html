@@ -601,6 +601,9 @@ function fpDecode(s) {
   // pts: [{lat, lon, name, mode}]  mode = how the line comes INTO this point ('road' | 'line')
   // legs[i]: line from pts[i] to pts[i+1] -> {mode, ll:[[lat,lon]...], state:'ok'|'wait'|'err', key}
   var S = { map: null, pts: [], legs: [], mode: 'road', veh: 'trailer', hist: [], L: { legs: [], pins: [], marks: null }, queue: [], busy: 0, pcAt: 0, turns: [], route: null };
+  try { var hs = sessionStorage.getItem('kn-hist'); if (hs) S.hist = JSON.parse(hs) || []; } catch (e) { S.hist = []; }   // 「元に戻す」 survives a reload in this tab
+  // the small map credits (Leaflet, OpenStreetMap…) open in a new tab, so this page and its work stay put
+  document.addEventListener('click', function (e) { var a = e.target.closest && e.target.closest('.leaflet-control-attribution a'); if (a) { a.target = '_blank'; a.rel = 'noopener'; } }, true);
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function fmtKm(m) { return m < 1000 ? Math.round(m) + ' m' : (m / 1000).toFixed(m < 10000 ? 1 : 0) + ' km'; }
@@ -625,10 +628,13 @@ function fpDecode(s) {
 
   /* ---------- history ---------- */
   function snap() { return JSON.stringify({ pts: S.pts, legs: S.legs.map(function (l) { return { mode: l.mode, ll: l.ll, state: l.state === 'ok' ? 'ok' : 'wait', key: l.key }; }) }); }
-  function pushHist() { S.hist.push(snap()); if (S.hist.length > 40) S.hist.shift(); }
+  function keepHist() {   // in this tab only; when the store is full the oldest steps go first
+    for (;;) { try { sessionStorage.setItem('kn-hist', JSON.stringify(S.hist)); return; } catch (e) { if (S.hist.length <= 1) { try { sessionStorage.removeItem('kn-hist'); } catch (e2) {} return; } S.hist.shift(); } }
+  }
+  function pushHist() { S.hist.push(snap()); if (S.hist.length > 40) S.hist.shift(); keepHist(); }
   function undo() {
     if (!S.hist.length) { toast('これ以上は戻せません'); return; }
-    var h = JSON.parse(S.hist.pop()); S.pts = h.pts; S.legs = h.legs;
+    var h = JSON.parse(S.hist.pop()); keepHist(); S.pts = h.pts; S.legs = h.legs;
     syncLegs(); rebuild(); save();
   }
 
@@ -1136,7 +1142,7 @@ function fpDecode(s) {
     var c = licCode();
     modal('<h2>' + (first ? 'プロ版になりました' : '購入コード') + '</h2>' +
       '<p>' + (first ? 'ありがとうございます。' : '') + 'ほかのスマホでプロ版を使うときは、このコードを入れてください。メモアプリなどに控えておくと安心です。</p>' +
-      '<p class="code" id="codeTxt">' + esc(c) + '</p><button class="btn primary" data-act="copy">コードをコピー</button><button class="btn" data-act="close">閉じる</button>');
+      '<p class="code" id="codeTxt">' + esc(c) + '</p><button class="btn primary" data-act="copy">コードをコピー</button><button class="btn" data-act="enter">別のコードを入れる</button><button class="btn" data-act="close">閉じる</button>');
   }
   function enterCode() {
     modal('<h2>購入コードを入れる</h2><p>申し込んだスマホの「購入コード」（KN1. で始まる文字）を貼り付けてください。</p>' +
