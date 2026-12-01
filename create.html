@@ -59,6 +59,24 @@ button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:tra
 #rName{width:100%;min-height:46px;border:1.5px solid var(--line);border-radius:10px;padding:0 12px;font-size:16px;margin-bottom:10px}
 .more{display:none}
 #panel.open .more{display:block}
+.mlab{display:block;font-size:13px;color:var(--sub);margin:10px 0 4px}
+.msel{width:100%;min-height:44px;border:1.5px solid var(--line);border-radius:10px;padding:0 8px;font-size:15px;background:#fff}
+.plus{font-style:normal;font-size:11px;font-weight:800;background:#ffb400;color:#111;border-radius:6px;padding:1px 6px;margin-left:6px}
+#proRow .btn{min-height:48px;font-size:15px;padding:0 8px}
+#candBox{margin:0 0 10px}
+.ctitle{font-size:14px;font-weight:800;margin:0 0 6px}
+.cnote{font-size:12.5px;color:var(--sub);line-height:1.5;margin:0 0 8px}
+.cnote.warn{color:var(--danger);font-weight:700}
+.cres{font-size:14px;line-height:1.6;margin:0 0 8px}
+.cand{display:flex;gap:10px;align-items:flex-start;width:100%;text-align:left;border:1.5px solid var(--line);border-radius:12px;background:#fff;padding:9px 10px;margin-bottom:6px}
+.cand b{display:block;font-size:16px}
+.cand small{display:block;font-size:12.5px;color:var(--sub);line-height:1.5;margin-top:2px}
+.ng{color:var(--danger);font-weight:800;margin-left:4px}
+.rec{font-style:normal;font-size:11px;background:var(--sign);color:#fff;border-radius:6px;padding:1px 6px;margin-left:6px;vertical-align:2px}
+.cn{flex:none;width:28px;height:28px;border-radius:50%;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800}
+.cnum{width:28px;height:28px;border-radius:50%;color:#fff;border:2px solid #fff;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:13px;box-shadow:0 1px 4px rgba(0,0,0,.35)}
+.hmark{display:inline-block;background:#fff;border:2px solid var(--sign);color:var(--sign);border-radius:8px;padding:1px 5px;font-size:12px;font-weight:800;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.3)}
+.hmark.ng{background:var(--danger);border-color:var(--danger);color:#fff;margin:0}
 #panel.mini{padding-bottom:calc(6px + var(--safe-b));overflow:hidden;cursor:pointer}
 #panel.mini > :not(.grip):not(.stats){display:none!important}
 #panel.mini .stats{margin-bottom:0}
@@ -157,6 +175,11 @@ body.pmini #toast{bottom:calc(96px + var(--safe-b))}
     <button class="chip" data-mode="line">直線</button>
     <button class="chip" id="undo">元に戻す</button>
   </div>
+  <div class="grid2" id="proRow" hidden>
+    <button class="btn" id="cands">候補を5本探す<i class="plus">プロ＋</i></button>
+    <button class="btn" id="obst">高さ・重さを調べる<i class="plus">プロ＋</i></button>
+  </div>
+  <div id="candBox" hidden></div>
   <div class="grid2">
     <button class="btn primary" id="goNav" disabled>ナビで走る</button>
     <button class="btn" id="share" disabled>送る（SMSなど）</button>
@@ -180,8 +203,8 @@ body.pmini #toast{bottom:calc(96px + var(--safe-b))}
       <div class="dgrid" id="dgrid">
         <span><input id="dL" type="number" inputmode="decimal" step="0.1" min="0"><small>全長 m</small></span>
         <span><input id="dW" type="number" inputmode="decimal" step="0.1" min="0"><small>全幅 m</small></span>
-        <span id="dHs"><input id="dH" type="number" inputmode="decimal" step="0.1" min="0"><small>全高 m</small></span>
-        <span id="dTs"><input id="dT" type="number" inputmode="decimal" step="0.5" min="0"><small>総重量 t</small></span>
+        <span id="dHs"><input id="dH" type="number" inputmode="decimal" step="0.1" min="0" placeholder="未入力"><small>積み付け高さ m</small></span>
+        <span id="dTs"><input id="dT" type="number" inputmode="decimal" step="0.5" min="0" placeholder="未入力"><small>総重量 t</small></span>
       </div>
     </div>
     <div class="hk" id="hk">
@@ -191,8 +214,9 @@ body.pmini #toast{bottom:calc(96px + var(--safe-b))}
     </div>
     <div class="grid2">
       <button class="btn" id="save" disabled>KMLを保存</button>
-      <button class="btn" id="clear">全部消す</button>
+      <button class="btn" id="dxf" disabled>DXFを保存（CAD）</button>
     </div>
+    <button class="btn" id="clear" style="margin-bottom:8px">全部消す</button>
     <p class="note">地図を長押しすると点を置けます。点はドラッグで動かせます。線を長押しすると、そこに点を足せます。道順は「道順」の▲▼で入れ替えられます。点をタップすると、名前の変更・削除・線の引き方の切り替えができます。<br>オレンジの丸は、車の種類から見て旋回軌跡を確認したほうがよい曲がり角です（目安）。<br>HEREのキーがないときの道なりの線は、試作用の公開サーバー（OSRM・OpenStreetMap）で、普通車向けの道順です。HEREのトラックのルートも、日本の規制データがすべて入っているとは限りません。どちらの場合も、特殊車両の許可ルートと必ず照らし合わせてください。</p>
     <p class="note">作った線をもとにした運転で起きた事故・損害について、rigvant は責任を負いかねます（利用規約 第6条）。</p>
   </div>
@@ -611,9 +635,9 @@ body.pmini #toast{bottom:calc(96px + var(--safe-b))}
   var OSRM = 'https://router.project-osrm.org/route/v1/driving/';
   var CHECKER = 'https://rigvant.com/';
   var HKEY = 'kmlnavi.herekey', DIMS = 'kmlnavi.dims.';
-  var DEF = { big: { L: 12, W: 2.5, H: 3.8, T: 25 }, trailer: { L: 16.5, W: 2.5, H: 3.8, T: 36 } };
+  var DEF = { big: { L: 12, W: 2.5, H: 0, T: 0 }, trailer: { L: 16.5, W: 2.5, H: 0, T: 0 } };
   // what the route is calculated with: a trailer is just its overall length and width
-  function rdims() { var d = dims(); return S.veh === 'trailer' ? { L: d.L, W: d.W, H: 0, T: 0 } : d; }
+  function rdims() { var d = dims(); return { L: +d.L || 0, W: +d.W || 0, H: +d.H || 0, T: +d.T || 0 }; }   // 0 = not entered (not sent)
   function hereKey() { try { return (localStorage.getItem(HKEY) || '').trim(); } catch (e) { return ''; } }
   function dims(v) { v = v || S.veh; var d = null; try { d = JSON.parse(localStorage.getItem(DIMS + v) || 'null'); } catch (e) { d = null; } return d || DEF[v] || DEF.big; }
   // what the road lines are calculated for; a change re-draws the road lines
@@ -752,6 +776,64 @@ function fpDecode(s) {
     need.forEach(queueRoute);
   }
   function queueRoute(key) { if (S.queue.indexOf(key) < 0) S.queue.push(key); runQueue(); }
+  // ask the route server for lines between two points.
+  // resolves { rs: [{ ll, man, narrow, warn, len, sec }], note }, rejects { why, status }
+  // nAlt = how many extra candidate lines to ask for (HERE: up to 6; the free OSRM server gives a few at most)
+  function fetchRoutes(c, prof, local, nAlt) {
+    var ctl = typeof AbortController === 'function' ? new AbortController() : null, to = setTimeout(function () { if (ctl) ctl.abort(); }, 25000);
+    var opt = { signal: ctl ? ctl.signal : undefined };
+    function fin(v) { clearTimeout(to); return v; }
+    function fail(why, status, code) { clearTimeout(to); throw { why: why || '', status: status || 0, code: code || '' }; }
+    if (prof === 'osrm') {
+      var ou = OSRM + c[1] + ',' + c[0] + ';' + c[3] + ',' + c[2] + '?overview=full&geometries=geojson&steps=true' + (nAlt ? '&alternatives=' + Math.min(3, nAlt) : ''), note = '';
+      return fetch(ou + (local ? '&exclude=motorway' : ''), opt).then(function (r) { if (r.ok || !local) return r.ok ? r.json() : null; note = 'この区間は下道だけで探せなかったので、高速を含めて引きました'; return fetch(ou, opt).then(function (r2) { return r2.ok ? r2.json() : null; }); }).then(function (j) {
+        var rs = (j && j.code === 'Ok' && j.routes || []).map(function (rt) {
+          var g = rt.geometry; if (!g || !g.coordinates || g.coordinates.length < 2) return null;
+          var man = [];
+          (rt.legs || []).forEach(function (lg) {
+            (lg.steps || []).forEach(function (st) {
+              var mv = st.maneuver || {}; if (!mv.location || mv.type === 'depart' || mv.type === 'arrive') return;
+              var dg = ((mv.bearing_after - mv.bearing_before + 540) % 360) - 180;
+              if (mv.modifier === 'uturn') dg = 180;
+              man.push({ lat: mv.location[1], lon: mv.location[0], deg: dg });
+            });
+          });
+          var ll = g.coordinates.map(function (q) { return [q[1], q[0]]; });
+          return { ll: ll, man: man, narrow: [], warn: '', len: rt.distance || llDist(ll), sec: rt.duration || 0 };
+        }).filter(Boolean);
+        if (!rs.length) fail('');
+        return fin({ rs: rs, note: note });
+      }, function () { fail(''); });
+    }
+    var truck = /truck/.test(prof), d = rdims();
+    var srv = prof.indexOf('srv-') === 0;
+    var base = srv ? 'api/here/route?origin=' + c[0] + ',' + c[1] + '&destination=' + c[2] + ',' + c[3] + (local ? '&hw=0' : '') + '&mode=' + (truck ? 'truck&alts=' + (nAlt || 0) + '&veh=' + S.veh + '&L=' + d.L + '&W=' + d.W + '&H=' + d.H + '&T=' + d.T : 'car')
+      : 'https://router.hereapi.com/v8/routes?origin=' + c[0] + ',' + c[1] + '&destination=' + c[2] + ',' + c[3] + '&return=polyline,actions,summary&apiKey=' + encodeURIComponent(hereKey()) + (truck && nAlt ? '&alternatives=' + nAlt : '');
+    if (srv) opt.headers = { 'x-kn-code': licCode() };
+    if (!srv) base += truck ? '&transportMode=truck&vehicle[type]=' + (S.veh === 'trailer' ? 'tractor' : 'straightTruck') + (S.veh === 'trailer' ? '&vehicle[trailerCount]=1' : '') +
+      (d.T > 0 ? '&vehicle[grossWeight]=' + Math.round(d.T * 1000) : '') + (d.H > 0 ? '&vehicle[height]=' + Math.round(d.H * 100) : '') + (d.W > 0 ? '&vehicle[width]=' + Math.round(d.W * 100) : '') + (d.L > 0 ? '&vehicle[length]=' + Math.round(d.L * 100) : '')
+      : '&transportMode=car';
+    // extras: road class of each stretch, and (for trucks) avoid turns that are hard for big vehicles and U-turns
+    var feats = (truck ? ['difficultTurns', 'uTurns'] : []).concat(local ? ['controlledAccessHighway', 'tollRoad'] : []);
+    var extra = srv ? '' : '&spans=functionalClass' + (feats.length ? '&avoid[features]=' + feats.join(',') : '');
+    function get(u) { return fetch(u, opt).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, status: r.status, j: j }; }, function () { return { ok: false, status: r.status, j: null }; }); }); }
+    return get(base + extra).then(function (x) { return (!x.ok && x.status === 400) ? get(srv ? base + '&avoid=0' : base + (local ? '&avoid[features]=controlledAccessHighway,tollRoad' : '')) : x; }).then(function (x) {
+      var j = x.j || {};
+      if (!x.ok) {
+        if (x.status === 402) fail(j.error === 'plus_required' ? '候補5本はプロ＋の機能です' : 'トラック・トレーラーのルートはプロ版の機能です', 402, j.error);
+        if (srv && x.status === 429) fail('無料で使える1日の回数を超えました。明日また使うか、プロ版にしてください', 429);
+        fail(x.status === 401 || x.status === 403 ? 'HEREのAPIキーが正しくないか、使えない状態です（' + x.status + '）'
+          : x.status === 429 ? 'HEREの無料回数の上限か、混み合っています（429）'
+          : 'HEREでルートを出せませんでした（' + x.status + (j.title ? '：' + j.title : '') + '）', x.status);
+      }
+      var rs = (j.routes || []).filter(function (r) { return r && r.sections && r.sections.length; });
+      if (!rs.length) fail(truck ? 'この車の大きさで通れる道が見つかりませんでした。点の位置を変えてみてください' : 'ルートが見つかりませんでした');
+      try { rs = rs.map(readHere).filter(function (r) { return r.ll.length >= 2; }); } catch (e) { rs = null; }
+      if (!rs) fail('HEREの線を読めませんでした');
+      if (!rs.length) fail('');
+      return fin({ rs: rs, note: '' });
+    }, function () { fail('HEREに接続できませんでした（電波を確認してください）'); });
+  }
   function runQueue() {
     if (S.busy || !S.queue.length) { $('busy').hidden = !S.busy && !S.queue.length; return; }
     var key = S.queue.shift(), leg = null;
@@ -768,98 +850,278 @@ function fpDecode(s) {
       rebuild(); save();
       setTimeout(runQueue, 350);   // be gentle with the servers
     };
-    var ctl = typeof AbortController === 'function' ? new AbortController() : null, to = setTimeout(function () { if (ctl) ctl.abort(); }, 20000);
-    var opt = { signal: ctl ? ctl.signal : undefined };
-    if (prof === 'osrm') {
-      var ou = OSRM + c[1] + ',' + c[0] + ';' + c[3] + ',' + c[2] + '?overview=full&geometries=geojson&steps=true' + (S.veh !== 'car' ? '&alternatives=true' : ''), onote = '';
-      fetch(ou + (local ? '&exclude=motorway' : ''), opt).then(function (r) { if (r.ok || !local) return r.ok ? r.json() : null; onote = 'この区間は下道だけで探せなかったので、高速を含めて引きました'; return fetch(ou, opt).then(function (r2) { return r2.ok ? r2.json() : null; }); }).then(function (j) {
-        clearTimeout(to);
-        var rs = (j && j.code === 'Ok' && j.routes || []).map(function (rt) {
-          var g = rt.geometry; if (!g || !g.coordinates || g.coordinates.length < 2) return null;
-          var man = [];
-          (rt.legs || []).forEach(function (lg) {
-            (lg.steps || []).forEach(function (st) {
-              var mv = st.maneuver || {}; if (!mv.location || mv.type === 'depart' || mv.type === 'arrive') return;
-              var dg = ((mv.bearing_after - mv.bearing_before + 540) % 360) - 180;
-              if (mv.modifier === 'uturn') dg = 180;
-              man.push({ lat: mv.location[1], lon: mv.location[0], deg: dg });
-            });
-          });
-          var ll = g.coordinates.map(function (q) { return [q[1], q[0]]; });
-          return { ll: ll, man: man, narrow: [], warn: '', len: rt.distance || llDist(ll) };
-        }).filter(Boolean);
-        if (!rs.length) { done(null); return; }
-        var pk = pickRoute(rs), b = rs[pk.i];
-        done(b.ll, '', onote, b.man, [], pk.info);
-      }, function () { clearTimeout(to); done(null); });
-      return;
-    }
-    var truck = /truck/.test(prof), d = rdims();
-    var srv = prof.indexOf('srv-') === 0;
-    var base = srv ? 'api/here/route?origin=' + c[0] + ',' + c[1] + '&destination=' + c[2] + ',' + c[3] + (local ? '&hw=0' : '') + '&mode=' + (truck ? 'truck&alt=1&veh=' + S.veh + '&L=' + d.L + '&W=' + d.W + '&H=' + d.H + '&T=' + d.T : 'car')
-      : 'https://router.hereapi.com/v8/routes?origin=' + c[0] + ',' + c[1] + '&destination=' + c[2] + ',' + c[3] + '&return=polyline,actions&apiKey=' + encodeURIComponent(hereKey()) + (truck ? '&alternatives=2' : '');
-    if (srv) opt.headers = { 'x-kn-code': licCode() };
-    if (!srv) base += truck ? '&transportMode=truck&vehicle[type]=' + (S.veh === 'trailer' ? 'tractor' : 'straightTruck') + (S.veh === 'trailer' ? '&vehicle[trailerCount]=1' : '') +
-      (d.T > 0 ? '&vehicle[grossWeight]=' + Math.round(d.T * 1000) : '') + (d.H > 0 ? '&vehicle[height]=' + Math.round(d.H * 100) : '') + (d.W > 0 ? '&vehicle[width]=' + Math.round(d.W * 100) : '') + (d.L > 0 ? '&vehicle[length]=' + Math.round(d.L * 100) : '')
-      : '&transportMode=car';
-    // extras: road class of each stretch, and (for trucks) avoid turns that are hard for big vehicles and U-turns
-    var feats = (truck ? ['difficultTurns', 'uTurns'] : []).concat(local ? ['controlledAccessHighway', 'tollRoad'] : []);
-    var extra = srv ? '' : '&spans=functionalClass' + (feats.length ? '&avoid[features]=' + feats.join(',') : '');
-    function get(u) { return fetch(u, opt).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, status: r.status, j: j }; }, function () { return { ok: false, status: r.status, j: null }; }); }); }
-    get(base + extra).then(function (x) { return (!x.ok && x.status === 400) ? get(srv ? base + '&avoid=0' : base + (local ? '&avoid[features]=controlledAccessHighway,tollRoad' : '')) : x; }).then(function (x) {
-      clearTimeout(to);
-      var j = x.j || {};
-      if (!x.ok) {
-        if (x.status === 402) { done(null, 'トラック・トレーラーのルートはプロ版の機能です'); S.pro = false; acctUI(); openPay('truck'); return; }
-        if (srv && x.status === 429) { done(null, '無料で使える1日の回数を超えました。明日また使うか、プロ版にしてください'); return; }
-        var why = x.status === 401 || x.status === 403 ? 'HEREのAPIキーが正しくないか、使えない状態です（' + x.status + '）'
-          : x.status === 429 ? 'HEREの無料回数の上限か、混み合っています（429）'
-          : 'HEREでルートを出せませんでした（' + x.status + (j.title ? '：' + j.title : '') + '）';
-        done(null, why); return;
-      }
-      var rs = (j.routes || []).filter(function (r) { return r && r.sections && r.sections.length; });
-      if (!rs.length) {
-        done(null, truck ? 'この車の大きさで通れる道が見つかりませんでした。点の位置を変えてみてください' : 'ルートが見つかりませんでした'); return;
-      }
-      try { rs = rs.map(readHere).filter(function (r) { return r.ll.length >= 2; }); } catch (e) { done(null, 'HEREの線を読めませんでした'); return; }
-      if (!rs.length) { done(null); return; }
-      var pk = pickRoute(rs), b = rs[pk.i];
-      done(b.ll, '', b.warn, b.man, b.narrow, pk.info);
-    }, function () { clearTimeout(to); done(null, 'HEREに接続できませんでした（電波を確認してください）'); });
+    var big = /truck/.test(prof) || (prof === 'osrm' && S.veh !== 'car');
+    fetchRoutes(c, prof, local, big ? 2 : 0).then(function (v) {
+      var pk = pickRoute(v.rs), b = v.rs[pk.i];
+      done(b.ll, '', b.warn || v.note, b.man, b.narrow, pk.info);
+    }, function (e) {
+      e = e || {};
+      if (e.status === 402) { done(null, e.why); S.pro = S.plus = false; acctUI(); openPay('truck'); return; }
+      done(null, e.why);
+    });
   }
   function readHere(r0) {
-      var ll = [], warn = '', man = [], narrow = [];
-        r0.sections.forEach(function (sec) {
-          var pl = fpDecode(sec.polyline);
-          (sec.actions || []).forEach(function (ac) {
-            if (ac.action === 'depart' || ac.action === 'arrive' || ac.offset == null || !pl[ac.offset]) return;
-            var dg = angleAt(pl, ac.offset);
-            if (ac.direction === 'left' && dg > 0) dg = -dg; if (ac.direction === 'right' && dg < 0) dg = -dg;
-            man.push({ lat: pl[ac.offset][0], lon: pl[ac.offset][1], deg: dg });
-          });
-          var sp = sec.spans || [];
-          sp.forEach(function (x, k) {   // functional class 5 = the smallest local roads
-            if (!(x.functionalClass >= 5)) return;
-            var a0 = x.offset || 0, a1 = k + 1 < sp.length ? sp[k + 1].offset : pl.length - 1;
-            if (a1 > a0) narrow.push(pl.slice(a0, a1 + 1));
-          });
-          pl.forEach(function (q) { var l = ll[ll.length - 1]; if (!l || l[0] !== q[0] || l[1] !== q[1]) ll.push(q); });
-          (sec.notices || []).forEach(function (n) { if (n.severity === 'critical' || /violat/i.test(n.code || '')) warn = 'この区間に、車の大きさ・重さの規制にかかる道が含まれている可能性があります'; });
-        });
-      return { ll: ll, warn: warn, man: man, narrow: narrow, len: llDist(ll) };
+    var ll = [], warn = '', man = [], narrow = [], sec = 0, len = 0;
+    r0.sections.forEach(function (sc) {
+      var pl = fpDecode(sc.polyline);
+      (sc.actions || []).forEach(function (ac) {
+        if (ac.action === 'depart' || ac.action === 'arrive' || ac.offset == null || !pl[ac.offset]) return;
+        var dg = angleAt(pl, ac.offset);
+        if (ac.direction === 'left' && dg > 0) dg = -dg; if (ac.direction === 'right' && dg < 0) dg = -dg;
+        man.push({ lat: pl[ac.offset][0], lon: pl[ac.offset][1], deg: dg });
+      });
+      var sp = sc.spans || [];
+      sp.forEach(function (x, k) {   // functional class 5 = the smallest local roads
+        if (!(x.functionalClass >= 5)) return;
+        var a0 = x.offset || 0, a1 = k + 1 < sp.length ? sp[k + 1].offset : pl.length - 1;
+        if (a1 > a0) narrow.push(pl.slice(a0, a1 + 1));
+      });
+      pl.forEach(function (q) { var l = ll[ll.length - 1]; if (!l || l[0] !== q[0] || l[1] !== q[1]) ll.push(q); });
+      (sc.notices || []).forEach(function (n) { if (n.severity === 'critical' || /violat/i.test(n.code || '')) warn = 'この区間に、車の大きさ・重さの規制にかかる道が含まれている可能性があります'; });
+      if (sc.summary) { sec += sc.summary.duration || 0; len += sc.summary.length || 0; }
+    });
+    return { ll: ll, warn: warn, man: man, narrow: narrow, len: len || llDist(ll), sec: sec };
   }
-  // of the candidate lines, keep the one with the fewest turns to check on the swept-path checker
-  // (a size/weight warning counts as very bad, small local roads and extra distance count a little)
+  // how "hard" a line is: turns to check on the swept-path checker, small local roads, extra distance,
+  // a size/weight warning from HERE, and places the map data says the vehicle is too tall / heavy for
+  function routeScore(r, minLen) {
+    var lim = LIMIT[S.veh] || 999, n = r.man.filter(function (m) { return Math.abs(m.deg) >= lim; }).length, nar = 0;
+    r.narrow.forEach(function (sg) { nar += llDist(sg); });
+    var ng = r.ob ? obNG(r.ob).length : 0;
+    return { n: n, nar: nar, ng: ng, s: (r.warn ? 100 : 0) + ng * 200 + n + nar / 200 + (r.len - minLen) / 2000 + (r.len > minLen * 1.3 ? 50 : 0) };
+  }
   function pickRoute(rs) {
     if (rs.length < 2 || S.veh === 'car') return { i: 0, info: '' };
-    var lim = LIMIT[S.veh] || 999, minLen = Math.min.apply(null, rs.map(function (r) { return r.len; }));
-    var sc = rs.map(function (r) {
-      var n = r.man.filter(function (m) { return Math.abs(m.deg) >= lim; }).length, nar = 0;
-      r.narrow.forEach(function (sg) { nar += llDist(sg); });
-      return { n: n, s: (r.warn ? 100 : 0) + n + nar / 200 + (r.len - minLen) / 2000 + (r.len > minLen * 1.3 ? 50 : 0) };
-    });
+    var minLen = Math.min.apply(null, rs.map(function (r) { return r.len; }));
+    var sc = rs.map(function (r) { return routeScore(r, minLen); });
     var bi = 0; sc.forEach(function (x, i) { if (x.s < sc[bi].s - 0.01) bi = i; });
     return { i: bi, info: bi && sc[bi].n < sc[0].n ? '曲がる所の少ない道にしました（軌跡確認 ' + sc[0].n + '→' + sc[bi].n + 'か所）' : '' };
+  }
+
+  /* ---------- プロ版：候補を探す・高さと重さを調べる ---------- */
+  // heights and weights come from OpenStreetMap (maxheight / maxweight), read through the Overpass API
+  var OVP = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+  var CC = ['#1546c8', '#0f9d58', '#8e24aa', '#e8730c', '#00838f', '#6d4c41', '#c2185b'];
+  function needPlus() {
+    if (S.srv && !S.plus) { openPay('plus'); return false; }
+    if (S.veh === 'car') { toast('車の種類を「大型」か「トレーラー」にしてください'); return false; }
+    return true;
+  }
+  function numM(v) {   // "3.8" "3.8 m" "12'6\"" -> metres
+    if (v == null) return null; v = String(v).trim();
+    var m = v.match(/^(\d+(?:\.\d+)?)\s*(m|ｍ|メートル)?$/i); if (m) return +m[1];
+    m = v.match(/^(\d+)'\s*(\d+)?"?$/); if (m) return Math.round((+m[1] * 0.3048 + (+(m[2] || 0)) * 0.0254) * 100) / 100;
+    return null;
+  }
+  function numT(v) { if (v == null) return null; var m = String(v).trim().match(/^(\d+(?:\.\d+)?)\s*(t|ｔ|トン)?$/i); return m ? +m[1] : null; }
+  function fmtV(x) { return String(+x.toFixed(2)); }
+  function fmtMin(s) { var m = Math.round(s / 60); return m < 60 ? m + '分' : Math.floor(m / 60) + '時間' + (m % 60 ? m % 60 + '分' : ''); }
+  // a line in metres (flat earth around its start), cut into pieces of at most 30 m, with a 40 m grid to find the nearest piece fast
+  function lineIndex(ll) {
+    var k = Math.cos(ll[0][0] * Math.PI / 180), pj = function (q) { return [q[1] * 111320 * k, q[0] * 110540]; };
+    var P = [], s = [0];
+    ll.forEach(function (q, i) {
+      var p = pj(q);
+      if (i) { var A = P[P.length - 1], d = Math.hypot(p[0] - A[0], p[1] - A[1]), n = Math.ceil(d / 30); for (var j = 1; j < n; j++) { P.push([A[0] + (p[0] - A[0]) * j / n, A[1] + (p[1] - A[1]) * j / n]); s.push(s[s.length - 1] + d / n); } s.push(s[s.length - 1] + (n ? d / n : 0)); }
+      P.push(p);
+    });
+    var G = {};
+    for (var i = 0; i < P.length - 1; i++) { var key = Math.floor((P[i][0] + P[i + 1][0]) / 80) + ',' + Math.floor((P[i][1] + P[i + 1][1]) / 80); (G[key] = G[key] || []).push(i); }
+    return { pj: pj, P: P, s: s, G: G };
+  }
+  function nearest(ix, p) {
+    var gx = Math.floor(p[0] / 40), gy = Math.floor(p[1] / 40), best = { d: 1e9 };
+    for (var x = gx - 1; x <= gx + 1; x++) for (var y = gy - 1; y <= gy + 1; y++) (ix.G[x + ',' + y] || []).forEach(function (i) {
+      var A = ix.P[i], B = ix.P[i + 1], dx = B[0] - A[0], dy = B[1] - A[1], L = Math.hypot(dx, dy) || 1, t = ((p[0] - A[0]) * dx + (p[1] - A[1]) * dy) / (L * L);
+      t = Math.max(0, Math.min(1, t));
+      var d = Math.hypot(A[0] + dx * t - p[0], A[1] + dy * t - p[1]);
+      if (d < best.d) best = { d: d, s: ix.s[i] + t * L, ux: dx / L, uy: dy / L };
+    });
+    return best;
+  }
+  function dpIdx(P, tol) {   // Douglas-Peucker on metre points -> kept indices
+    var keep = {}, st = [[0, P.length - 1]]; keep[0] = keep[P.length - 1] = 1;
+    while (st.length) {
+      var se = st.pop(), a = se[0], b = se[1], A = P[a], B = P[b], dx = B[0] - A[0], dy = B[1] - A[1], L2 = dx * dx + dy * dy || 1, md = 0, mi = -1;
+      for (var i = a + 1; i < b; i++) { var t = Math.max(0, Math.min(1, ((P[i][0] - A[0]) * dx + (P[i][1] - A[1]) * dy) / L2)), d = Math.hypot(A[0] + dx * t - P[i][0], A[1] + dy * t - P[i][1]); if (d > md) { md = d; mi = i; } }
+      if (mi > 0 && md > tol) { keep[mi] = 1; st.push([a, mi], [mi, b]); }
+    }
+    return Object.keys(keep).map(Number).sort(function (x, y) { return x - y; });
+  }
+  function overpass(q) {
+    var body = 'data=' + encodeURIComponent(q);
+    function one(i) {
+      if (i >= OVP.length) return Promise.reject(new Error('overpass'));
+      var ctl = typeof AbortController === 'function' ? new AbortController() : null, to = setTimeout(function () { if (ctl) ctl.abort(); }, 40000);
+      return fetch(OVP[i], { method: 'POST', body: body, headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal: ctl ? ctl.signal : undefined })
+        .then(function (r) { clearTimeout(to); if (!r.ok) throw new Error('http ' + r.status); return r.json(); })
+        .catch(function () { clearTimeout(to); return one(i + 1); });
+    }
+    return one(0);
+  }
+  // lines: [[ [lat,lon]... ]...]  ->  per line: [{ lat, lon, s, h, w, what }] (only the limits that lie ON that line)
+  function checkObst(lines) {
+    var parts = lines.map(function (ll) {
+      var ix = lineIndex(ll), keep = dpIdx(ix.P, 15), k = Math.cos(ll[0][0] * Math.PI / 180);
+      var co = keep.map(function (i) { var p = ix.P[i]; return (p[1] / 110540).toFixed(5) + ',' + (p[0] / 111320 / k).toFixed(5); }).join(',');
+      return { ix: ix, q: 'nwr[~"^(maxheight|maxheight:physical|maxweight)$"~"."](around:25,' + co + ');' };
+    });
+    var q = '[out:json][timeout:40];(' + parts.map(function (p) { return p.q; }).join('') + ');out tags geom qt;';
+    return overpass(q).then(function (j) {
+      var els = (j && j.elements) || [];
+      return parts.map(function (pt) {
+        var ix = pt.ix, out = [];
+        els.forEach(function (e) {
+          var tg = e.tags || {}, h = numM(tg.maxheight != null ? tg.maxheight : tg['maxheight:physical']), w = numT(tg.maxweight);
+          if (h == null && w == null) return;
+          var hit = null;
+          if (e.type === 'node') { var p = ix.pj([e.lat, e.lon]), nb = nearest(ix, p); if (nb.d < 15) hit = { lat: e.lat, lon: e.lon, s: nb.s }; }
+          else if (e.geometry && e.geometry.length > 1) {
+            var G = e.geometry, N = 0, ok = 0;
+            for (var i = 0; i < G.length - 1; i++) {
+              if (!G[i] || !G[i + 1]) continue;
+              var A = ix.pj([G[i].lat, G[i].lon]), B = ix.pj([G[i + 1].lat, G[i + 1].lon]), dx = B[0] - A[0], dy = B[1] - A[1], L = Math.hypot(dx, dy) || 1, n = Math.max(1, Math.ceil(L / 4));
+              for (var t = 0; t <= n; t++) {
+                var sp = [A[0] + dx * t / n, A[1] + dy * t / n], nb2 = nearest(ix, sp); N++;
+                // on our road = close AND running the same way (a road that passes under our bridge crosses it)
+                if (nb2.d < 12 && Math.abs(nb2.ux * dx / L + nb2.uy * dy / L) > 0.9) { ok++; if (!hit) hit = { lat: G[i].lat + (G[i + 1].lat - G[i].lat) * t / n, lon: G[i].lon + (G[i + 1].lon - G[i].lon) * t / n, s: nb2.s }; }
+              }
+            }
+            if (ok < Math.min(3, Math.max(1, Math.ceil(N * 0.5)))) hit = null;
+          }
+          if (!hit) return;
+          hit.h = h; hit.w = w;
+          hit.what = tg.name || (tg.tunnel && tg.tunnel !== 'no' ? 'トンネル' : tg.bridge && tg.bridge !== 'no' ? '橋' : tg.barrier === 'height_restrictor' ? '高さ制限バー' : tg.covered === 'yes' ? '屋根・高架の下' : '');
+          if (out.some(function (o) { return Math.abs(o.s - hit.s) < 30 && o.h === h && o.w === w; })) return;
+          out.push(hit);
+        });
+        return out.sort(function (a, b) { return a.s - b.s; });
+      });
+    });
+  }
+  function obNG(ob) { var d = rdims(); return (ob || []).filter(function (o) { return (o.h != null && d.H > 0 && o.h < d.H) || (o.w != null && d.T > 0 && o.w < d.T); }); }
+  function obText(ob) {
+    if (ob == null) return '高さ・重さ：地図データを読めませんでした（混み合っています）';
+    var d = rdims(), hs = ob.filter(function (o) { return o.h != null; }), ws = ob.filter(function (o) { return o.w != null; }), t = [];
+    var ngH = d.H > 0 ? hs.filter(function (o) { return o.h < d.H; }).length : 0, ngW = d.T > 0 ? ws.filter(function (o) { return o.w < d.T; }).length : 0;
+    t.push(hs.length ? '高さ制限 ' + hs.length + 'か所（いちばん低い所 ' + fmtV(Math.min.apply(null, hs.map(function (o) { return o.h; }))) + 'm）' + (ngH ? '<span class="ng">✕ 通れない所 ' + ngH + '</span>' : d.H > 0 ? ' ○' : '') : '高さ制限 なし');
+    t.push(ws.length ? '重さ制限 ' + ws.length + 'か所（いちばん軽い所 ' + fmtV(Math.min.apply(null, ws.map(function (o) { return o.w; }))) + 't）' + (ngW ? '<span class="ng">✕ 通れない所 ' + ngW + '</span>' : d.T > 0 ? ' ○' : '') : '重さ制限 なし');
+    return t.join('・');
+  }
+  function limitNote() {
+    var d = rdims(), n = [];
+    if (d.H > 3.8) n.push('高さ ' + fmtV(d.H) + 'm は一般的制限値 3.8m（高さ指定道路は 4.1m）を超えます');
+    if (d.W > 2.5) n.push('幅 ' + fmtV(d.W) + 'm は一般的制限値 2.5m を超えます');
+    var h = n.length ? '<p class="cnote warn">' + n.join('。') + '。特殊車両通行許可が必要です（目安）。</p>' : '';
+    var miss = !(d.H > 0) && !(d.T > 0) ? '積み付け高さ・総重量を入れると、通れない所に ✕ を付けます' : !(d.H > 0) ? '積み付け高さを入れると、高さで通れない所にも ✕ を付けます' : !(d.T > 0) ? '総重量を入れると、重さで通れない所にも ✕ を付けます' : '';
+    if (miss) h += '<p class="cnote">' + miss + '。</p>';
+    return h;
+  }
+  var OB_NOTE = '<p class="cnote">高さ・重さは地図データ（OpenStreetMap）に載っている制限だけです。電線・標識・木の枝などは入っていません。特殊車両の許可経路と現地で必ず確かめてください。</p>';
+  function legSig() { return S.legs.map(function (l) { return l.key + l.state; }).join(';'); }
+  function ptsSig() { return S.pts.map(function (p) { return p.lat.toFixed(6) + ',' + p.lon.toFixed(6); }).join(';'); }
+  function clearObst() { if (S.L.obst && S.map) S.map.removeLayer(S.L.obst); S.L.obst = null; S.obstSig = null; S.obstList = null; if (S.boxKind === 'obst') { $('candBox').hidden = true; S.boxKind = ''; } }
+  function clearCands() { if (S.L.cands && S.map) S.map.removeLayer(S.L.cands); S.L.cands = null; S.cands = null; if (S.boxKind === 'cand') { $('candBox').hidden = true; S.boxKind = ''; } }
+  function staleCheck() {   // a moved point or a re-drawn line makes the results old
+    if (S.cands && ptsSig() !== S.candSig) clearCands();
+    if (S.L.obst && legSig() !== S.obstSig) clearObst();
+  }
+  function drawObst(ob) {
+    if (S.L.obst && S.map) S.map.removeLayer(S.L.obst);
+    S.L.obst = null; S.obstSig = legSig(); S.obstList = ob || [];
+    if (!S.map || !ob || !ob.length) return;
+    var d = rdims(), g = L.layerGroup();
+    ob.forEach(function (o) {
+      var bad = (o.h != null && d.H > 0 && o.h < d.H) || (o.w != null && d.T > 0 && o.w < d.T);
+      var lab = (o.h != null ? fmtV(o.h) + 'm' : '') + (o.h != null && o.w != null ? '・' : '') + (o.w != null ? fmtV(o.w) + 't' : '');
+      var msg = (o.h != null ? '高さ制限 ' + fmtV(o.h) + 'm' + (d.H > 0 ? (o.h < d.H ? '：積み付け高さ ' + fmtV(d.H) + 'm では通れません' : '：積み付け高さ ' + fmtV(d.H) + 'm なら下を通れます（余裕 ' + Math.round((o.h - d.H) * 100) + 'cm）') : '') + '。' : '') +
+        (o.w != null ? '重さ制限 ' + fmtV(o.w) + 't' + (d.T > 0 ? (o.w < d.T ? '：総重量 ' + fmtV(d.T) + 't では通れません' : '：総重量 ' + fmtV(d.T) + 't なら通れます') : '') + '。' : '');
+      L.marker([o.lat, o.lon], { icon: L.divIcon({ className: 'lf-ico', iconSize: [60, 24], iconAnchor: [30, 12], html: '<div class="hmark' + (bad ? ' ng' : '') + '">' + lab + '</div>' }), zIndexOffset: bad ? 450 : 350 })
+        .bindPopup('<div class="pop"><h3>' + (bad ? '✕ ' : '') + esc(o.what || (o.h != null ? '高さ制限' : '重さ制限')) + '</h3><p>' + msg + '（' + fmtKm(o.s) + '地点）</p><p class="note">OpenStreetMapの情報です。現地で確かめてください。</p></div>', { maxWidth: 260 })
+        .addTo(g);
+    });
+    S.L.obst = g.addTo(S.map);
+  }
+  // 高さ・重さを調べる: the line as drawn now
+  function checkRoute() {
+    if (!needPlus()) return;
+    if (S.pts.length < 2) { toast('先に出発地と到着地を長押しで置いてください'); return; }
+    if (S.legs.some(function (l) { return l.state !== 'ok'; })) { toast('線の計算が終わってから押してください'); return; }
+    clearCands();
+    var line = fullLine(), sig = legSig();
+    S.boxKind = 'obst'; $('candBox').hidden = false; $('candBox').innerHTML = '<p class="cnote">地図データで高さ・重さの制限を調べています…</p>';
+    $('busy').hidden = false;
+    checkObst([line]).then(function (r) { return r[0]; }, function () { return null; }).then(function (ob) {
+      $('busy').hidden = !S.busy && !S.queue.length;
+      if (legSig() !== sig) return;
+      drawObst(ob);
+      $('candBox').innerHTML = '<p class="ctitle">このルートの高さ・重さ</p>' + limitNote() + '<p class="cres">' + obText(ob) + '</p>' + OB_NOTE + '<button class="chip" data-cx="1">閉じる</button>';
+      var ng = obNG(ob);
+      if (ng.length) toast('通れない所が ' + ng.length + 'か所あります（赤い印）');
+      else if (ob) toast(ob.length ? '地図データの制限は ' + ob.length + 'か所。✕ はありません' : '地図データに高さ・重さの制限は見つかりませんでした');
+    });
+  }
+  // 候補を探す: up to 5 lines from the start to the goal, each with its turns, small roads, heights and weights
+  function findCands() {
+    if (!needPlus()) return;
+    if (S.pts.length < 2) { toast('先に出発地と到着地を長押しで置いてください'); return; }
+    var a = S.pts[0], b = S.pts[S.pts.length - 1], c = [a.lat.toFixed(6), a.lon.toFixed(6), b.lat.toFixed(6), b.lon.toFixed(6)];
+    clearCands(); clearObst();
+    S.candSig = ptsSig();
+    S.boxKind = 'cand'; $('candBox').hidden = false; $('candBox').innerHTML = '<p class="cnote">候補を探しています…（20秒ほどかかることがあります）</p>';
+    $('busy').hidden = false;
+    var sig = S.candSig, rs = null;
+    fetchRoutes(c, profile(), false, 4).then(function (v) {
+      rs = v.rs.slice(0, 5);
+      return checkObst(rs.map(function (r) { return r.ll; })).then(function (ob) { rs.forEach(function (r, i) { r.ob = ob[i]; }); }, function () { rs.forEach(function (r) { r.ob = null; }); });
+    }).then(function () {
+      $('busy').hidden = !S.busy && !S.queue.length;
+      if (ptsSig() !== sig) return;
+      var minLen = Math.min.apply(null, rs.map(function (r) { return r.len; }));
+      rs.forEach(function (r) { r.sc = routeScore(r, minLen); });
+      rs.sort(function (x, y) { return x.sc.s - y.sc.s; });
+      S.cands = rs; showCands();
+    }, function (e) {
+      e = e || {};
+      $('busy').hidden = !S.busy && !S.queue.length;
+      if (e.status === 402) { if (e.code === 'plus_required') { S.plus = false; acctUI(); openPay('plus'); } else { S.pro = S.plus = false; acctUI(); openPay('truck'); } }
+      $('candBox').innerHTML = '<p class="cnote warn">' + esc(e.why || '候補を出せませんでした。点を少し動かしてもう一度押してください') + '</p><button class="chip" data-cx="1">閉じる</button>';
+    });
+  }
+  function showCands() {
+    var rs = S.cands; if (!rs) return;
+    if (S.map) {
+      var g = L.layerGroup(), bb = null;
+      rs.slice().reverse().forEach(function (r, k) {
+        var i = rs.length - 1 - k, col = CC[i % CC.length];
+        L.polyline(r.ll, { color: '#fff', weight: 9, opacity: 0.8, interactive: false }).addTo(g);
+        L.polyline(r.ll, { color: col, weight: 5, opacity: 0.9 }).on('click', function (e) { L.DomEvent.stop(e); pickCand(i); }).addTo(g);
+        var mid = r.ll[Math.floor(r.ll.length * (0.35 + 0.08 * i))] || r.ll[0];
+        L.marker(mid, { icon: L.divIcon({ className: 'lf-ico', iconSize: [28, 28], iconAnchor: [14, 14], html: '<div class="cnum" style="background:' + col + '">' + (i + 1) + '</div>' }), zIndexOffset: 600 }).on('click', function () { pickCand(i); }).addTo(g);
+        var b = L.latLngBounds(r.ll); bb = bb ? bb.extend(b) : b;
+      });
+      S.L.cands = g.addTo(S.map);
+      if (bb) S.map.fitBounds(bb, { padding: [30, 30] });
+    }
+    $('candBox').innerHTML = '<p class="ctitle">候補 ' + rs.length + '本（出発地→到着地）。押すとその道にします</p>' + limitNote() +
+      rs.map(function (r, i) {
+        var col = CC[i % CC.length], sc = r.sc;
+        return '<button class="cand" data-c="' + i + '"><span class="cn" style="background:' + col + '">' + (i + 1) + '</span><span><b>' + fmtKm(r.len) + (r.sec ? '・' + fmtMin(r.sec) : '') + (i === 0 ? '<i class="rec">おすすめ</i>' : '') + '</b>' +
+          '<small>軌跡確認 ' + sc.n + 'か所' + (sc.nar > 30 ? '・細い道 ' + fmtKm(sc.nar) : '') + (r.warn ? '・<span class="ng">HEREの規制警告あり</span>' : '') + '</small><small>' + obText(r.ob) + '</small></span></button>';
+      }).join('') + (S.pts.length > 2 ? '<p class="cnote">選ぶと、途中の点は消えて「出発地→到着地」の1本になります（「元に戻す」で戻せます）。</p>' : '') +
+      OB_NOTE + '<button class="chip" data-cx="1">やめる</button>';
+  }
+  function pickCand(i) {
+    var r = S.cands && S.cands[i]; if (!r) return;
+    pushHist();
+    var a = S.pts[0], b = S.pts[S.pts.length - 1];
+    b.mode = 'road'; S.pts = [a, b];
+    var key = legKey(a, b, 'road'), leg = { mode: 'road', key: key, ll: r.ll, state: 'ok', man: r.man, narrow: r.narrow, warn: r.warn };
+    S.cache = S.cache || {}; S.cache[key] = leg; S.legs = [leg];
+    var ob = r.ob;
+    clearCands(); syncLegs(); rebuild(); save();
+    if (ob) { drawObst(ob); S.boxKind = 'obst'; $('candBox').hidden = false; $('candBox').innerHTML = '<p class="ctitle">選んだルートの高さ・重さ</p>' + limitNote() + '<p class="cres">' + obText(ob) + '</p>' + OB_NOTE + '<button class="chip" data-cx="1">閉じる</button>'; }
+    toast('候補 ' + (i + 1) + ' にしました');
   }
   function H(a, b) { return KN.hav({ lat: a[0], lon: a[1] }, { lat: b[0], lon: b[1] }); }
   function cum(a) { var c = [0]; for (var i = 1; i < a.length; i++) c.push(c[i - 1] + H(a[i - 1], a[i])); return c; }
@@ -929,7 +1191,7 @@ function fpDecode(s) {
         S.L.pins.push(mk);
       });
     }
-    analyse(); stats(); renderOrder();
+    analyse(); stats(); renderOrder(); staleCheck();
   }
   function insertOnLeg(i, latlng) {
     if (!S.legs[i]) return;
@@ -1032,7 +1294,7 @@ function fpDecode(s) {
     $('stPts').textContent = String(S.pts.length);
     $('stTurn').textContent = (S.veh === 'car' ? '—' : (S.nCheck || 0) + 'か所');
     var ok = S.pts.length >= 2 && !wait;
-    ['goNav', 'share', 'save'].forEach(function (id) { $(id).disabled = !ok; });
+    ['goNav', 'share', 'save', 'dxf'].forEach(function (id) { $(id).disabled = !ok; });
     $('hint').textContent = !S.pts.length ? '地図を長押しして、出発地を置いてください。'
       : S.pts.length === 1 ? '次に、通りたい道の先を長押ししてください。最後に置いた点が到着地になります。'
       : wait ? '道なりの線を計算しています…'
@@ -1071,6 +1333,142 @@ function fpDecode(s) {
     return x + '</Document>\n</kml>\n';
   }
   function fileName() { return routeName().replace(/[\\/:*?"<>|]/g, '_').slice(0, 40) + '.kml'; }
+  /* ---------- DXF (CAD) : 平面直角座標系（JGD2011）, Shift-JIS text so AutoCAD and Jw_cad both read Japanese ---------- */
+  // 平面直角座標系 (GRS80, m0 = 0.9999), GSI / Kawase (2011) formula -> { x: north m, y: east m }
+  function jprcs(lat, lon, lat0, lon0) {
+    var a = 6378137, F = 298.257222101, n = 1 / (2 * F - 1), m0 = 0.9999, r = Math.PI / 180;
+    var n2 = n * n, n3 = n2 * n, n4 = n3 * n, n5 = n4 * n;
+    var al = [0, n / 2 - 2 * n2 / 3 + 5 * n3 / 16 + 41 * n4 / 180 - 127 * n5 / 288, 13 * n2 / 48 - 3 * n3 / 5 + 557 * n4 / 1440 + 281 * n5 / 630,
+      61 * n3 / 240 - 103 * n4 / 140 + 15061 * n5 / 26880, 49561 * n4 / 161280 - 179 * n5 / 168, 34729 * n5 / 80640];
+    var A = [1 + n2 / 4 + n4 / 64, -1.5 * (n - n3 / 8 - n5 / 64), 15 / 16 * (n2 - n4 / 4), -35 / 48 * (n3 - 5 * n5 / 16), 315 / 512 * n4, -693 / 1280 * n5];
+    var Ab = m0 * a / (1 + n) * A[0], p0 = lat0 * r, S0 = A[0] * p0, j;
+    for (j = 1; j <= 5; j++) S0 += A[j] * Math.sin(2 * j * p0);
+    S0 *= m0 * a / (1 + n);
+    var p = lat * r, dl = (lon - lon0) * r, e2 = 2 * Math.sqrt(n) / (1 + n);
+    var t = Math.sinh(Math.atanh(Math.sin(p)) - e2 * Math.atanh(e2 * Math.sin(p))), tb = Math.sqrt(1 + t * t);
+    var xi = Math.atan2(t, Math.cos(dl)), eta = Math.atanh(Math.sin(dl) / tb), x = xi, y = eta;
+    for (j = 1; j <= 5; j++) { x += al[j] * Math.sin(2 * j * xi) * Math.cosh(2 * j * eta); y += al[j] * Math.cos(2 * j * xi) * Math.sinh(2 * j * eta); }
+    return { x: Ab * x - S0, y: Ab * y };
+  }
+  var ROMAN = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII', 'XIII', 'XIV', 'XV', 'XVI', 'XVII', 'XVIII', 'XIX'];
+  var ZONES = [null, [33, 129.5, '長崎・鹿児島の島'], [33, 131, '福岡・佐賀・熊本・大分・宮崎・鹿児島'], [36, 132 + 10 / 60, '山口・島根・広島'], [33, 133.5, '香川・愛媛・徳島・高知'],
+    [36, 134 + 20 / 60, '兵庫・鳥取・岡山'], [36, 136, '京都・大阪・福井・滋賀・三重・奈良・和歌山'], [36, 137 + 10 / 60, '石川・富山・岐阜・愛知'], [36, 138.5, '新潟・長野・山梨・静岡'],
+    [36, 139 + 50 / 60, '東京・福島・栃木・茨城・埼玉・千葉・群馬・神奈川'], [40, 140 + 50 / 60, '青森・秋田・山形・岩手・宮城'], [44, 140.25, '北海道 西部（小樽・函館など）'],
+    [44, 142.25, '北海道 中央（札幌・旭川など）'], [44, 144.25, '北海道 東部（帯広・釧路・北見など）'], [26, 142, '東京都 小笠原'], [26, 127.5, '沖縄 本島など'], [26, 124, '沖縄 石垣・宮古など'],
+    [26, 131, '沖縄 大東島'], [20, 136, '東京都 沖ノ鳥島'], [26, 154, '東京都 南鳥島']];
+  // prefecture code -> zone (北海道・東京の島・沖縄・鹿児島の島 are decided by position)
+  var PREFZ = { 2: 10, 3: 10, 4: 10, 5: 10, 6: 10, 7: 9, 8: 9, 9: 9, 10: 9, 11: 9, 12: 9, 13: 9, 14: 9, 15: 8, 16: 7, 17: 7, 18: 6, 19: 8, 20: 8, 21: 7, 22: 8, 23: 7, 24: 6,
+    25: 6, 26: 6, 27: 6, 28: 5, 29: 6, 30: 6, 31: 5, 32: 3, 33: 5, 34: 3, 35: 3, 36: 4, 37: 4, 38: 4, 39: 4, 40: 2, 41: 2, 42: 1, 43: 2, 44: 2, 45: 2, 46: 2, 47: 15 };
+  function zoneFor(lat, lon, pref) {
+    if (pref === 1) return lon < 141.2 ? 11 : lon < 143 ? 12 : 13;
+    if (pref === 13 && lat < 31) return 14;
+    if (pref === 47) return lon < 125.5 ? 16 : lon > 130 ? 17 : 15;
+    if (pref === 46 && lat < 30) return 1;
+    if (PREFZ[pref]) return PREFZ[pref];
+    var best = 9, bd = 1e9;   // no prefecture: the nearest origin
+    for (var z = 1; z <= 15; z++) { if (z === 14) continue; var dx = (lon - ZONES[z][1]) * Math.cos(lat * Math.PI / 180), dy = lat - ZONES[z][0], d = dx * dx + dy * dy * 0.2; if (d < bd) { bd = d; best = z; } }
+    return best;
+  }
+  function autoZone(lat, lon) {   // 国土地理院の逆ジオコーダで都道府県を調べる（だめなら一番近い原点）
+    var ctl = typeof AbortController === 'function' ? new AbortController() : null, to = setTimeout(function () { if (ctl) ctl.abort(); }, 4000);
+    return fetch('https://mreversegeocoder.gsi.go.jp/reverse-geocoder/LonLatToAddress?lat=' + lat.toFixed(6) + '&lon=' + lon.toFixed(6), { signal: ctl ? ctl.signal : undefined })
+      .then(function (r) { return r.json(); }).then(function (j) {
+        clearTimeout(to);
+        var mc = String((j && j.results && j.results.muniCd) || ''), pref = mc.length >= 4 ? parseInt(mc.slice(0, mc.length - 3), 10) : 0;
+        return zoneFor(lat, lon, pref);
+      }, function () { clearTimeout(to); return zoneFor(lat, lon, 0); });
+  }
+  var SJ = null;
+  function sjisMap() {   // the browser can read Shift-JIS but not write it: build the table by reading every code once
+    if (SJ) return SJ;
+    var m = {};
+    try {
+      var td = new TextDecoder('shift_jis'), b, t, ch;
+      for (b = 0x81; b <= 0xFC; b++) {
+        if (b > 0x9F && b < 0xE0) continue;
+        for (t = 0x40; t <= 0xFC; t++) { if (t === 0x7F) continue; ch = td.decode(new Uint8Array([b, t])); if (ch.length === 1 && ch !== '�' && !m[ch]) m[ch] = [b, t]; }
+      }
+      for (b = 0xA1; b <= 0xDF; b++) m[td.decode(new Uint8Array([b]))] = [b];
+      // JIS characters the browser reads as their Windows look-alikes (〜 − ‖ ¢ £ ¬ —)
+      [['\u301C', '\uFF5E'], ['\u2212', '\uFF0D'], ['\u2016', '\u2225'], ['\u00A2', '\uFFE0'], ['\u00A3', '\uFFE1'], ['\u00AC', '\uFFE2'], ['\u2014', '\u2015']].forEach(function (p) { if (!m[p[0]] && m[p[1]]) m[p[0]] = m[p[1]]; });
+    } catch (e) { m = null; }
+    return (SJ = m);
+  }
+  function sjisBytes(s) {
+    var m = sjisMap(), out = [];
+    for (var i = 0; i < s.length; i++) {
+      var c = s.charCodeAt(i), ch = s.charAt(i);
+      if (c < 0x80) out.push(c); else if (m && m[ch]) { out.push(m[ch][0]); if (m[ch].length > 1) out.push(m[ch][1]); } else out.push(0x3F);
+    }
+    return new Uint8Array(out);
+  }
+  // DXF R12 (AC1009): layers ROUTE / PIN / CHECK / LIMIT / INFO. CAD X = east, CAD Y = north
+  function dxfText(zone, unit) {
+    var z = ZONES[zone], k = unit === 'm' ? 1 : 1000, dec = unit === 'm' ? 3 : 0, out = [];
+    function P(lat, lon) { var r = jprcs(lat, lon, z[0], z[1]); return [r.y * k, r.x * k]; }
+    function f(v) { return v.toFixed(dec); }
+    function g(c, v) { out.push(String(c), String(v)); }
+    function circle(ly, q, r) { g(0, 'CIRCLE'); g(8, ly); g(10, f(q[0])); g(20, f(q[1])); g(30, 0); g(40, f(r)); }
+    function text(ly, q, h, s) { g(0, 'TEXT'); g(8, ly); g(10, f(q[0])); g(20, f(q[1])); g(30, 0); g(40, f(h)); g(1, String(s).replace(/[\r\n]+/g, ' ')); }
+    var line = fullLine().map(function (q) { return P(q[0], q[1]); });
+    var xs = line.map(function (p) { return p[0]; }), ys = line.map(function (p) { return p[1]; });
+    var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs), y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys), th = 4 * k;
+    g(0, 'SECTION'); g(2, 'HEADER'); g(9, '$ACADVER'); g(1, 'AC1009'); g(9, '$DWGCODEPAGE'); g(3, 'ANSI_932');
+    g(9, '$EXTMIN'); g(10, f(x0)); g(20, f(y0)); g(30, 0); g(9, '$EXTMAX'); g(10, f(x1)); g(20, f(y1)); g(30, 0); g(0, 'ENDSEC');
+    var LAY = [['ROUTE', 5], ['PIN', 3], ['CHECK', 30], ['LIMIT', 1], ['INFO', 7]];
+    g(0, 'SECTION'); g(2, 'TABLES');
+    g(0, 'TABLE'); g(2, 'LTYPE'); g(70, 1); g(0, 'LTYPE'); g(2, 'CONTINUOUS'); g(70, 0); g(3, 'Solid line'); g(72, 65); g(73, 0); g(40, '0.0'); g(0, 'ENDTAB');
+    g(0, 'TABLE'); g(2, 'LAYER'); g(70, LAY.length);
+    LAY.forEach(function (l) { g(0, 'LAYER'); g(2, l[0]); g(70, 0); g(62, l[1]); g(6, 'CONTINUOUS'); });
+    g(0, 'ENDTAB'); g(0, 'ENDSEC');
+    g(0, 'SECTION'); g(2, 'ENTITIES');
+    g(0, 'POLYLINE'); g(8, 'ROUTE'); g(66, 1); g(10, 0); g(20, 0); g(30, 0); g(70, 0);
+    line.forEach(function (p) { g(0, 'VERTEX'); g(8, 'ROUTE'); g(10, f(p[0])); g(20, f(p[1])); g(30, 0); });
+    g(0, 'SEQEND'); g(8, 'ROUTE');
+    var n = S.pts.length;
+    S.pts.forEach(function (p, i) {
+      var q = P(p.lat, p.lon), lab = (i === 0 ? '出発地' : i === n - 1 ? '到着地' : i + '番目の点') + (p.name ? ' ' + p.name : '');
+      circle('PIN', q, 3 * k); text('PIN', [q[0] + 4 * k, q[1] + 4 * k], th, lab);
+    });
+    var cn = 0;
+    (S.turns || []).forEach(function (t) {
+      if (!t.check) return; cn++;
+      var q = P(t.lat, t.lon), deg = Math.round(Math.abs(t.deg));
+      circle('CHECK', q, 8 * k); text('CHECK', [q[0] + 9 * k, q[1] - 2 * k], th, '軌跡確認' + cn + ' ' + (t.deg > 0 ? '右' : '左') + deg + '°');
+    });
+    (S.obstList || []).forEach(function (o) {
+      var q = P(o.lat, o.lon);
+      circle('LIMIT', q, 2 * k); text('LIMIT', [q[0] + 3 * k, q[1] + 3 * k], th, (o.what ? o.what + ' ' : '') + (o.h != null ? '高さ' + fmtV(o.h) + 'm' : '') + (o.h != null && o.w != null ? ' ' : '') + (o.w != null ? '重さ' + fmtV(o.w) + 't' : ''));
+    });
+    text('INFO', [x0, y1 + 12 * k], th * 1.5, routeName() + '（KMLナビ）');
+    text('INFO', [x0, y1 + 5 * k], th, '平面直角座標系 第' + ROMAN[zone] + '系（JGD2011）・単位 ' + (unit === 'm' ? 'm' : 'mm') + '・X=東 Y=北・' + fmtKm(llDist(fullLine())));
+    g(0, 'ENDSEC'); g(0, 'EOF');
+    return out.join('\r\n') + '\r\n';
+  }
+  var DXU = 'kmlnavi.dxfunit';
+  function openDxf() {
+    if (S.srv && !S.pro) { openPay('dxf'); return; }
+    var p = S.pts[0]; if (!p || S.pts.length < 2) return;
+    modal('<h2>DXFを保存（CAD用）</h2><p>座標系を調べています…</p><button class="btn" data-act="close">閉じる</button>');
+    autoZone(p.lat, p.lon).then(function (zn) {
+      var u = 'mm'; try { u = localStorage.getItem(DXU) || 'mm'; } catch (e) {}
+      var zo = ''; for (var z = 1; z <= 19; z++) zo += '<option value="' + z + '"' + (z === zn ? ' selected' : '') + '>第' + ROMAN[z] + '系（' + ZONES[z][2] + '）</option>';
+      modal('<h2>DXFを保存（CAD用）</h2><p>ルート線・点・軌跡確認の印' + (S.obstList && S.obstList.length ? '・高さ/重さ制限' : '') + 'を、平面直角座標系（JGD2011）で書き出します。</p>' +
+        '<label class="mlab">座標系（出発地から自動で選びました）</label><select id="dxZone" class="msel">' + zo + '</select>' +
+        '<label class="mlab">単位</label><select id="dxUnit" class="msel"><option value="mm"' + (u === 'mm' ? ' selected' : '') + '>1 = 1mm（旋回軌跡チェッカーと同じ）</option><option value="m"' + (u === 'm' ? ' selected' : '') + '>1 = 1m</option></select>' +
+        '<p class="fine">レイヤー：ROUTE（ルート線）・PIN（点）・CHECK（軌跡確認）・LIMIT（高さ・重さ制限）・INFO（説明）。AutoCAD・Jw_cad で開けます。</p>' +
+        '<button class="btn primary" data-act="dxfgo">保存する</button><button class="btn" data-act="close">閉じる</button>');
+    });
+  }
+  function saveDxf() {
+    var zone = +$('dxZone').value, unit = $('dxUnit').value;
+    try { localStorage.setItem(DXU, unit); } catch (e) {}
+    var blob = new Blob([sjisBytes(dxfText(zone, unit))], { type: 'application/dxf' }), a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = fileName().replace(/\.kml$/i, '') + '.dxf'; document.body.appendChild(a); a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+    $('modal').hidden = true;
+    toast('DXFを保存しました（第' + ROMAN[zone] + '系・' + unit + '）');
+  }
   function download() {
     var blob = new Blob([kmlText()], { type: 'application/vnd.google-earth.kml+xml' }), a = document.createElement('a');
     a.href = URL.createObjectURL(blob); a.download = fileName(); document.body.appendChild(a); a.click();
@@ -1215,19 +1613,19 @@ function fpDecode(s) {
   function claim(id) {
     try { history.replaceState(null, '', location.pathname); } catch (e) {}
     return jget('api/claim?session_id=' + encodeURIComponent(id)).then(function (j) {
-      if (j.code) { try { localStorage.setItem(CODE, j.code); } catch (e) {} S.pro = !!j.paid; S.sub = j; acctUI(); showCode(true); }
+      if (j.code) { try { localStorage.setItem(CODE, j.code); } catch (e) {} S.pro = !!j.paid; S.plus = !!j.plus; S.sub = j; acctUI(); showCode(true); }
       else toast('申し込みの確認ができませんでした。少し待ってから開き直してください');
     }, function () { toast('申し込みの確認ができませんでした（電波を確認してください）'); });
   }
   function checkMe(fresh) {
     return jget('api/me' + (fresh ? '?fresh=1' : ''), { headers: { 'x-kn-code': licCode() } }).then(function (j) {
       if (j.error === 'bad_code') { try { localStorage.removeItem(CODE); } catch (e) {} }
-      S.pro = !!j.paid; S.sub = j; acctUI(); return j;
+      S.pro = !!j.paid; S.plus = !!(j.paid && (j.plus || j.owner)); S.sub = j; acctUI(); return j;
     }, function () { return {}; });
   }
   function md(t) { var d = new Date(t); return (d.getMonth() + 1) + '月' + d.getDate() + '日'; }
-  function priceText() {
-    var p = S.srv || {}; if (p.amount == null) return '';
+  function priceText(plus) {
+    var p = S.srv || {}; if (plus) p = Object.assign({ trialDays: p.trialDays }, p.plus || {}); if (p.amount == null) return '';
     var per = p.interval === 'year' ? '年' : '月';
     return per + p.amount.toLocaleString('ja-JP') + '円' + (p.trialDays > 0 ? '（最初の' + p.trialDays + '日間は無料）' : '');
   }
@@ -1237,20 +1635,31 @@ function fpDecode(s) {
     el.hidden = false;
     if (S.pro) {
       var sb = S.sub || {}, st = sb.cancelAtEnd && sb.until ? md(sb.until) + 'で終了' : sb.status === 'trialing' && sb.trialEnd ? '無料期間 〜' + md(sb.trialEnd) : sb.until ? '次の更新 ' + md(sb.until) : '';
-      el.innerHTML = '<b class="pro">★ プロ版</b>' + (st ? '<span>' + esc(st) + '</span>' : '') + '<button data-act="code">購入コード</button><button data-act="portal">契約・解約</button>';
+      el.innerHTML = '<b class="pro">' + (S.plus ? '★ プロ＋' : '★ プロ版') + '</b>' + (st ? '<span>' + esc(st) + '</span>' : '') + (!S.plus && S.srv.plus ? '<button data-act="plus">プロ＋</button>' : '') + '<button data-act="code">購入コード</button><button data-act="portal">契約・解約</button>';
     } else {
       el.innerHTML = '<span>トラック・トレーラーのルートと、KMLの保存・送信は<b>プロ版</b></span><button data-act="pay">くわしく</button>';
     }
   }
-  var WHY = { truck: 'トラック・トレーラーの大きさ・重さを考えたルートは、プロ版の機能です。', kml: 'KMLの保存と、人に送る（SMSなど）機能は、プロ版の機能です。' };
+  var WHY = { truck: 'トラック・トレーラーの大きさ・重さを考えたルートは、プロ版の機能です。', kml: 'KMLの保存と、人に送る（SMSなど）機能は、プロ版の機能です。', dxf: 'DXF（CAD用）の保存は、プロ版の機能です。' };
   function modal(html) { $('mbox').innerHTML = html; $('modal').hidden = false; }
   function openPay(why) {
+    if (why === 'plus') { openPlus(); return; }
     modal('<h2>KMLナビ プロ</h2>' + (WHY[why] ? '<p class="why">' + WHY[why] + '</p>' : '') +
       '<p class="price">' + esc(priceText()) + '</p><ul>' +
-      '<li>トラック・トレーラーの大きさ・重さでルートを作る</li><li>KMLを保存する・人に送る（SMSなど）</li><li>軌跡確認の印から、旋回軌跡チェッカーへ</li><li>検索・ルート計算の回数制限なし</li></ul>' +
+      '<li>トラック・トレーラーの大きさ・重さでルートを作る</li><li>KMLを保存する・人に送る（SMSなど）</li><li>DXF（AutoCAD・Jw_cad用）で保存する</li><li>軌跡確認の印から、旋回軌跡チェッカーへ</li><li>検索・ルート計算の回数制限なし</li></ul>' +
       '<button class="btn primary" data-act="checkout">申し込む</button>' +
       '<button class="btn" data-act="enter">購入コードを入れる</button>' +
       '<p class="fine">ルート作成とナビの案内は、これまでどおり無料です。いつでも解約でき、無料期間中に解約すれば料金はかかりません。<br><a href="https://rigvant.com/legal/tokushoho.html" target="_blank" rel="noopener">特定商取引法に基づく表記</a>・<a href="https://rigvant.com/legal/terms.html" target="_blank" rel="noopener">利用規約</a></p>' +
+      '<button class="btn" data-act="close">閉じる</button>');
+  }
+  function openPlus() {
+    var sold = !!(S.srv && S.srv.plus && S.srv.plus.amount != null), owner = S.sub && S.sub.owner;
+    modal('<h2>KMLナビ プロ＋</h2><p class="why">候補5本の比べ方と、ルートの高さ・重さのチェックは、プロ＋の機能です。</p>' +
+      (sold ? '<p class="price">' + esc(priceText(true)) + '</p>' : '<p class="price">準備中です</p>') + '<ul>' +
+      '<li>プロ版の機能すべて</li><li>出発地→到着地の候補を5本出して、距離・時間・軌跡確認の数・細い道で比べる</li><li>ルート上の高さ制限・重さ制限を地図データで調べ、積み付け高さ・総重量で通れない所に ✕</li></ul>' +
+      (!sold ? '' : S.pro && !owner ? '<button class="btn primary" data-act="upgrade">プロ＋に切り替える</button><p class="fine">今の契約（購入コード）のまま切り替わります。差額は次の請求で調整されます。</p>'
+        : '<button class="btn primary" data-act="checkout" data-plan="plus">申し込む</button><button class="btn" data-act="enter">購入コードを入れる</button>') +
+      '<p class="fine">高さ・重さは地図データ（OpenStreetMap）にある制限だけで、すべての場所が入っているわけではありません。特殊車両の許可経路と現地で必ず確かめてください。</p>' +
       '<button class="btn" data-act="close">閉じる</button>');
   }
   function showCode(first) {
@@ -1269,6 +1678,8 @@ function fpDecode(s) {
     var act = b.getAttribute('data-act');
     if (act === 'close') { $('modal').hidden = true; }
     else if (act === 'pay') openPay('');
+    else if (act === 'plus') openPlus();
+    else if (act === 'dxfgo') saveDxf();
     else if (act === 'code') showCode(false);
     else if (act === 'enter') enterCode();
     else if (act === 'copy') {
@@ -1276,7 +1687,7 @@ function fpDecode(s) {
       (navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(t) : Promise.reject()).then(function () { toast('コピーしました'); }, function () { toast('コードを長押ししてコピーしてください'); });
     } else if (act === 'checkout') {
       b.disabled = true; b.textContent = 'お支払い画面を開いています…';
-      jget('api/checkout', { method: 'POST' }).then(function (j) {
+      jget('api/checkout' + (b.getAttribute('data-plan') === 'plus' ? '?plan=plus' : ''), { method: 'POST' }).then(function (j) {
         if (j.url) location.href = j.url; else { b.disabled = false; b.textContent = '申し込む'; toast('お支払い画面を開けませんでした'); }
       }, function () { b.disabled = false; b.textContent = '申し込む'; toast('お支払い画面を開けませんでした（電波を確認してください）'); });
     } else if (act === 'codeok') {
@@ -1284,9 +1695,15 @@ function fpDecode(s) {
       if (!v) return;
       try { localStorage.setItem(CODE, v); } catch (e2) {}
       checkMe(true).then(function (j) {
-        if (j.paid) { $('modal').hidden = true; toast('プロ版になりました'); syncLegs(); rebuild(); }
+        if (j.paid) { $('modal').hidden = true; toast(S.plus ? 'プロ＋になりました' : 'プロ版になりました'); syncLegs(); rebuild(); }
         else { try { localStorage.removeItem(CODE); } catch (e3) {} toast(j.error === 'bad_code' ? 'コードが違います。もう一度コピーして貼ってください' : 'このコードの契約は、今は有効ではありません'); }
       });
+    } else if (act === 'upgrade') {
+      b.disabled = true; b.textContent = '切り替えています…';
+      jget('api/upgrade', { method: 'POST', headers: { 'x-kn-code': licCode() } }).then(function (j) {
+        if (j.plus) { S.pro = S.plus = true; S.sub = j; acctUI(); $('modal').hidden = true; toast('プロ＋になりました'); }
+        else { b.disabled = false; b.textContent = 'プロ＋に切り替える'; toast('切り替えられませんでした。少し待ってからもう一度押してください'); }
+      }, function () { b.disabled = false; b.textContent = 'プロ＋に切り替える'; toast('切り替えられませんでした（電波を確認してください）'); });
     } else if (act === 'portal') {
       jget('api/portal', { method: 'POST', headers: { 'x-kn-code': licCode() } }).then(function (j) { if (j.url) location.href = j.url; else toast('契約の画面を開けませんでした'); }, function () { toast('契約の画面を開けませんでした'); });
     }
@@ -1316,11 +1733,11 @@ function fpDecode(s) {
       }, function () { st.textContent = 'HEREに接続できませんでした（電波を確認してください）'; });
   }
   function showDims() {
-    var on = S.veh !== 'car'; $('dims').hidden = !on; if (!on) return;
+    var on = S.veh !== 'car'; $('dims').hidden = !on; $('proRow').hidden = !on; if (!on) { $('candBox').hidden = true; return; }
     var d = dims(), tr = S.veh === 'trailer';
-    $('dHs').hidden = $('dTs').hidden = tr; $('dgrid').classList.toggle('two', tr);
-    $('dimsLbl').textContent = tr ? 'トレーラーの全長・全幅（通れない道を避けるのに使います）' : '車の大きさ・重さ（通れない道を避けるのに使います）';
-    $('dL').value = d.L; $('dW').value = d.W; $('dH').value = d.H; $('dT').value = d.T;
+    $('dimsLbl').textContent = (tr ? 'トレーラー' : '車') + 'の大きさ・重さ（通れない道を避けるのに使います。高さ・重さは空欄でも使えます）';
+    $('proRow').hidden = false;
+    $('dL').value = d.L; $('dW').value = d.W; $('dH').value = d.H > 0 ? d.H : ''; $('dT').value = d.T > 0 ? d.T : '';
   }
   function putDims(d) {
     try { localStorage.setItem(DIMS + S.veh, JSON.stringify(d)); } catch (e) {}
@@ -1336,6 +1753,13 @@ function fpDecode(s) {
     });
     $('undo').addEventListener('click', undo);
     $('rev').addEventListener('click', reversePts);
+    $('cands').addEventListener('click', findCands);
+    $('obst').addEventListener('click', checkRoute);
+    $('candBox').addEventListener('click', function (e) {
+      var b = e.target.closest && e.target.closest('button'); if (!b) return;
+      if (b.hasAttribute('data-c')) pickCand(+b.getAttribute('data-c'));
+      else if (b.hasAttribute('data-cx')) { clearCands(); clearObst(); $('candBox').hidden = true; }
+    });
     $('ordList').addEventListener('click', function (e) {
       var b = e.target.closest && e.target.closest('button'); if (!b) return;
       if (b.hasAttribute('data-sw')) { var s = b.getAttribute('data-sw').split(','); swapPts(+s[0], +s[1]); return; }
@@ -1356,6 +1780,7 @@ function fpDecode(s) {
     });
     $('clear').addEventListener('click', function () { if (!S.pts.length) return; pushHist(); S.pts = []; S.legs = []; rebuild(); save(); toast('全部消しました（「元に戻す」で戻せます）'); });
     $('save').addEventListener('click', function () { if (S.srv && !S.pro) { openPay('kml'); return; } download(); });
+    $('dxf').addEventListener('click', openDxf);
     $('share').addEventListener('click', function () { if (S.srv && !S.pro) { openPay('kml'); return; } share(); });
     $('modal').addEventListener('click', modalClick);
     $('acct').addEventListener('click', modalClick);

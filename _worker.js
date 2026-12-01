@@ -4,6 +4,7 @@
 // Environment variables (Cloudflare Pages > Settings > Variables and Secrets):
 //   STRIPE_SECRET_KEY  Stripe secret key (sk_live_... / rk_live_...)
 //   STRIPE_PRICE_NAVI  Stripe price id of 「KMLナビ プロ」 (price_...)
+//   STRIPE_PRICE_PLUS  optional, Stripe price id of 「KMLナビ プロ＋」 (候補5本・高さ重さチェック). Not set = プロ＋ is not sold
 //   HERE_API_KEY       HERE API key
 //   LICENSE_SECRET     any long random text (signs the purchase codes)
 //   TRIAL_DAYS         optional, free days for new subscribers (default 30)
@@ -57,8 +58,9 @@ async function subInfo(env, subId, fresh) {
   if (!fresh && c && Date.now() - c.t < 10 * 60 * 1000) return c.v;
   const s = await stripe(env, 'subscriptions/' + encodeURIComponent(subId));
   const items = (s.items && s.items.data) || [];
+  const has = (id) => !!id && items.some(it => it.price && it.price.id === id), ok = OK_STATUS.includes(s.status), plus = ok && has(env.STRIPE_PRICE_PLUS);
   const v = {
-    paid: OK_STATUS.includes(s.status) && (!env.STRIPE_PRICE_NAVI || items.some(it => it.price && it.price.id === env.STRIPE_PRICE_NAVI)),
+    paid: ok && (!env.STRIPE_PRICE_NAVI || has(env.STRIPE_PRICE_NAVI) || plus), plus, item: items[0] && items[0].id,
     status: s.status, until: (s.current_period_end || (items[0] && items[0].current_period_end) || 0) * 1000,
     trialEnd: (s.trial_end || 0) * 1000, cancelAtEnd: !!s.cancel_at_period_end, customer: s.customer
   };
@@ -73,7 +75,7 @@ function isOwner(env, code) {
   return d === 0;
 }
 async function whoPaid(env, request) {
-  if (isOwner(env, request.headers.get('x-kn-code'))) return { subId: 'owner', paid: true, status: 'owner' };
+  if (isOwner(env, request.headers.get('x-kn-code'))) return { subId: 'owner', paid: true, plus: true, status: 'owner' };
   const subId = await readCode(env, request.headers.get('x-kn-code'));
   if (!subId) return null;
   try { const v = await subInfo(env, subId); return v.paid ? { subId, ...v } : null; } catch (e) { return null; }
@@ -98,11 +100,22 @@ async function api(request, env, url) {
         c = { t: Date.now(), v: { amount: pr.unit_amount, currency: pr.currency, interval: pr.recurring && pr.recurring.interval } };
         cache.set('price', c);
       }
-      return json({ ...c.v, trialDays: parseInt(env.TRIAL_DAYS || '30', 10), here: !!env.HERE_API_KEY });
+      let plus = null;
+      if (env.STRIPE_PRICE_PLUS) {
+        let c2 = cache.get('price+');
+        if (!c2 || Date.now() - c2.t > 3600 * 1000) {
+          const p2 = await stripe(env, 'prices/' + encodeURIComponent(env.STRIPE_PRICE_PLUS));
+          c2 = { t: Date.now(), v: { amount: p2.unit_amount, currency: p2.currency, interval: p2.recurring && p2.recurring.interval } };
+          cache.set('price+', c2);
+        }
+        plus = c2.v;
+      }
+      return json({ ...c.v, plus, trialDays: parseInt(env.TRIAL_DAYS || '30', 10), here: !!env.HERE_API_KEY });
     }
     if (p === '/api/checkout' && request.method === 'POST') {
+      const plusPlan = url.searchParams.get('plan') === 'plus' && !!env.STRIPE_PRICE_PLUS;
       const prm = {
-        mode: 'subscription', 'line_items[0][price]': env.STRIPE_PRICE_NAVI, 'line_items[0][quantity]': '1',
+        mode: 'subscription', 'line_items[0][price]': plusPlan ? env.STRIPE_PRICE_PLUS : env.STRIPE_PRICE_NAVI, 'line_items[0][quantity]': '1',
         success_url: origin + '/create.html?paid={CHECKOUT_SESSION_ID}', cancel_url: origin + '/create.html',
         locale: 'ja', allow_promotion_codes: 'true', 'metadata[app]': 'kmlnavi', 'subscription_data[metadata][app]': 'kmlnavi'
       };
@@ -123,14 +136,25 @@ async function api(request, env, url) {
       if (s.status !== 'complete' || !s.subscription || (s.metadata && s.metadata.app && s.metadata.app !== 'kmlnavi')) return json({ error: 'not_complete' }, 409);
       const subId = typeof s.subscription === 'string' ? s.subscription : s.subscription.id;
       const v = await subInfo(env, subId, true);
-      return json({ code: await makeCode(env, subId), ...v, customer: undefined });
+      return json({ code: await makeCode(env, subId), ...v, customer: undefined, item: undefined });
     }
-    if (p === '/api/me' && isOwner(env, request.headers.get('x-kn-code'))) return json({ paid: true, status: 'owner', owner: true });
+    if (p === '/api/me' && isOwner(env, request.headers.get('x-kn-code'))) return json({ paid: true, plus: true, status: 'owner', owner: true });
     if (p === '/api/me') {
       const subId = await readCode(env, request.headers.get('x-kn-code'));
       if (!subId) return json({ paid: false, error: 'bad_code' });
       const v = await subInfo(env, subId, url.searchParams.get('fresh') === '1');
-      return json({ ...v, customer: undefined });
+      return json({ ...v, customer: undefined, item: undefined });
+    }
+    // プロ → プロ＋ on the same subscription (the purchase code stays the same)
+    if (p === '/api/upgrade' && request.method === 'POST') {
+      if (!env.STRIPE_PRICE_PLUS) return json({ error: 'not_sold' }, 400);
+      const subId = await readCode(env, request.headers.get('x-kn-code'));
+      if (!subId) return json({ error: 'bad_code' }, 401);
+      const v = await subInfo(env, subId, true);
+      if (!v.paid || !v.item) return json({ error: 'not_paid' }, 402);
+      if (!v.plus) await stripe(env, 'subscriptions/' + encodeURIComponent(subId), { 'items[0][id]': v.item, 'items[0][price]': env.STRIPE_PRICE_PLUS, proration_behavior: 'create_prorations' });
+      const v2 = await subInfo(env, subId, true);
+      return json({ ...v2, customer: undefined, item: undefined });
     }
     if (p === '/api/portal' && isOwner(env, request.headers.get('x-kn-code'))) return json({ error: 'owner' }, 400);
     if (p === '/api/portal' && request.method === 'POST') {
@@ -146,7 +170,10 @@ async function api(request, env, url) {
       const who = await whoPaid(env, request);
       if (truck && !who) return json({ title: 'pro', error: 'pro_required' }, 402);
       if (!who && !(await freeQuota(env, request))) return json({ title: 'daily limit' }, 429);
-      let h = 'https://router.hereapi.com/v8/routes?origin=' + o + '&destination=' + d + '&return=polyline,actions&spans=functionalClass&apiKey=' + encodeURIComponent(env.HERE_API_KEY);
+      // alts = extra candidate lines: up to 2 for プロ (the app keeps the easiest), up to 4 (5 lines) for プロ＋ 「候補を5本探す」
+      const na = q.get('alts') != null ? Math.max(0, Math.min(4, parseInt(q.get('alts'), 10) || 0)) : (q.get('alt') === '1' ? 2 : 0);
+      if (truck && na > 2 && !(who && who.plus)) return json({ title: 'plus', error: 'plus_required' }, 402);
+      let h = 'https://router.hereapi.com/v8/routes?origin=' + o + '&destination=' + d + '&return=polyline,actions,summary&spans=functionalClass&apiKey=' + encodeURIComponent(env.HERE_API_KEY);
       if (truck) {
         const L = num(q.get('L'), 2, 60), W = num(q.get('W'), 1, 8), H = num(q.get('H'), 1, 8), T = num(q.get('T'), 1, 500), trailer = q.get('veh') === 'trailer';
         h += '&transportMode=truck&vehicle[type]=' + (trailer ? 'tractor' : 'straightTruck') + (trailer ? '&vehicle[trailerCount]=1' : '');
@@ -158,7 +185,7 @@ async function api(request, env, url) {
       // big vehicles: no difficult turns or U-turns; 下道 (hw=0): no expressways or toll roads
       const feats = (truck && q.get('avoid') !== '0' ? ['difficultTurns', 'uTurns'] : []).concat(q.get('hw') === '0' ? ['controlledAccessHighway', 'tollRoad'] : []);
       if (feats.length) h += '&avoid[features]=' + feats.join(',');
-      if (truck && q.get('alt') === '1') h += '&alternatives=2';   // the app keeps the one with the fewest turns to check
+      if (truck && na) h += '&alternatives=' + na;
       const r = await fetch(h);
       return new Response(r.body, { status: r.status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
     }
