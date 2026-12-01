@@ -893,10 +893,17 @@ input[type=text]{width:100%;min-height:48px;border-radius:10px;border:1.5px soli
       Array.prototype.forEach.call(el.querySelectorAll('.osmRetry'), function (b) { b.addEventListener('click', function () { loadOSM(true); }); });
     });
   }
+  function stopName(t) {   // a named point of the KML within 40 m of the turn
+    if (!t || !S.route || !S.route.stops) return '';
+    var best = '', bd = 40;
+    S.route.stops.forEach(function (st) { if (!st.name || /^(出発地|到着地|目的地)$/.test(st.name)) return; var d = KN.hav(st, t); if (d < bd) { bd = d; best = st.name; } });
+    return best;
+  }
   function tinfo(k) {
     var t = S.turns[k], m = (S.memo && S.memo[k]) || {}, o = (t && t.osm) || null;
     var sig = m.sig === true || m.sig === false ? m.sig : !!(o && o.sig);
-    return { name: m.xname || (o && o.name) || '', kana: m.xname ? '' : (o && o.kana) || '', sig: sig, at: o ? o.s : (t ? t.s : 0), osm: o };
+    var on = (o && o.name) || '', sn = on || m.xname ? '' : stopName(t);
+    return { name: m.xname || on || sn, kana: m.xname || sn ? '' : (o && o.kana) || '', sig: sig, at: o ? o.s : (t ? t.s : 0), osm: o };
   }
   function xSay(w) {
     var b = String(w.kana || w.name || '').replace(/[（(][^）)]*[）)]/g, '').trim();

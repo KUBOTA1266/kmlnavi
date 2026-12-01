@@ -201,7 +201,9 @@ async function api(request, env, url) {
       // big vehicles: no difficult turns or U-turns; 下道 (hw=0): no expressways or toll roads
       const feats = (truck && q.get('avoid') !== '0' ? ['difficultTurns', 'uTurns'] : []).concat(q.get('hw') === '0' ? ['controlledAccessHighway', 'tollRoad'] : []);
       if (feats.length) h += '&avoid[features]=' + feats.join(',');
-      if (truck && na) h += '&alternatives=' + na;
+      const via = String(q.get('via') || '').split(';').map(ll).filter(Boolean).slice(0, 60);   // 便覧 intersections the line must pass
+      via.forEach((v) => { h += '&via=' + v + '!passThrough=true'; });
+      if (truck && na && !via.length) h += '&alternatives=' + na;
       const r = await fetch(h);
       return new Response(r.body, { status: r.status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
     }
