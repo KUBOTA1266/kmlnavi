@@ -154,8 +154,11 @@ async function api(request, env, url) {
         if (H) h += '&vehicle[height]=' + Math.round(H * 100);
         if (W) h += '&vehicle[width]=' + Math.round(W * 100);
         if (L) h += '&vehicle[length]=' + Math.round(L * 100);
-        if (q.get('avoid') !== '0') h += '&avoid[features]=difficultTurns,uTurns';
       } else h += '&transportMode=car';
+      // big vehicles: no difficult turns or U-turns; 下道 (hw=0): no expressways or toll roads
+      const feats = (truck && q.get('avoid') !== '0' ? ['difficultTurns', 'uTurns'] : []).concat(q.get('hw') === '0' ? ['controlledAccessHighway', 'tollRoad'] : []);
+      if (feats.length) h += '&avoid[features]=' + feats.join(',');
+      if (truck && q.get('alt') === '1') h += '&alternatives=2';   // the app keeps the one with the fewest turns to check
       const r = await fetch(h);
       return new Response(r.body, { status: r.status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
     }

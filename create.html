@@ -51,6 +51,7 @@ button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:tra
 #panel.open .more{display:block}
 .note{font-size:12.5px;color:var(--sub);line-height:1.55;margin:10px 0 0}
 .dims label,.hk label{display:block;font-size:13px;color:var(--sub);margin:4px 0 6px}
+.dgrid.two{grid-template-columns:repeat(2,minmax(0,1fr))}
 .dgrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-bottom:10px}
 .dgrid span{display:flex;flex-direction:column;gap:2px}
 .dgrid input{width:100%;min-height:44px;border:1.5px solid var(--line);border-radius:10px;padding:0 8px;font-size:16px;font-variant-numeric:tabular-nums}
@@ -121,6 +122,7 @@ button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:tra
   <div class="row" role="group" aria-label="次の線の引き方">
     <label>次の線の引き方</label>
     <button class="chip on" data-mode="road">道なり</button>
+    <button class="chip" data-mode="local">下道</button>
     <button class="chip" data-mode="line">直線</button>
     <button class="chip" id="undo">元に戻す</button>
   </div>
@@ -138,12 +140,12 @@ button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:tra
       <button class="chip on" data-veh="trailer">トレーラー</button>
     </div>
     <div id="dims" class="dims" hidden>
-      <label>車の大きさ・重さ（HEREでトラックのルートを出すときに使います）</label>
-      <div class="dgrid">
+      <label id="dimsLbl">車の大きさ（通れない道を避けるのに使います）</label>
+      <div class="dgrid" id="dgrid">
         <span><input id="dL" type="number" inputmode="decimal" step="0.1" min="0"><small>全長 m</small></span>
         <span><input id="dW" type="number" inputmode="decimal" step="0.1" min="0"><small>全幅 m</small></span>
-        <span><input id="dH" type="number" inputmode="decimal" step="0.1" min="0"><small>全高 m</small></span>
-        <span><input id="dT" type="number" inputmode="decimal" step="0.5" min="0"><small>総重量 t</small></span>
+        <span id="dHs"><input id="dH" type="number" inputmode="decimal" step="0.1" min="0"><small>全高 m</small></span>
+        <span id="dTs"><input id="dT" type="number" inputmode="decimal" step="0.5" min="0"><small>総重量 t</small></span>
       </div>
     </div>
     <div class="hk" id="hk">
@@ -574,14 +576,16 @@ button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:tra
   var CHECKER = 'https://rigvant.com/';
   var HKEY = 'kmlnavi.herekey', DIMS = 'kmlnavi.dims.';
   var DEF = { big: { L: 12, W: 2.5, H: 3.8, T: 25 }, trailer: { L: 16.5, W: 2.5, H: 3.8, T: 36 } };
+  // what the route is calculated with: a trailer is just its overall length and width
+  function rdims() { var d = dims(); return S.veh === 'trailer' ? { L: d.L, W: d.W, H: 0, T: 0 } : d; }
   function hereKey() { try { return (localStorage.getItem(HKEY) || '').trim(); } catch (e) { return ''; } }
   function dims(v) { v = v || S.veh; var d = null; try { d = JSON.parse(localStorage.getItem(DIMS + v) || 'null'); } catch (e) { d = null; } return d || DEF[v] || DEF.big; }
   // what the road lines are calculated for; a change re-draws the road lines
   function profile() {
-    if (S.srv) { if (S.veh === 'car' || !S.pro) return 'srv-car'; var e = dims(); return 'srv-truck-' + S.veh + '-' + [e.L, e.W, e.H, e.T].join('-'); }
+    if (S.srv) { if (S.veh === 'car' || !S.pro) return 'srv-car'; var e = rdims(); return 'srv-truck-' + S.veh + '-' + [e.L, e.W, e.H, e.T].join('-'); }
     if (!hereKey()) return 'osrm';
     if (S.veh === 'car') return 'here2-car';
-    var d = dims(); return 'here2-truck-' + S.veh + '-' + [d.L, d.W, d.H, d.T].join('-');
+    var d = rdims(); return 'here2-truck-' + S.veh + '-' + [d.L, d.W, d.H, d.T].join('-');
   }
 var ENC = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 function fpDecode(s) {
@@ -598,7 +602,7 @@ function fpDecode(s) {
   return out;
 }
 
-  // pts: [{lat, lon, name, mode}]  mode = how the line comes INTO this point ('road' | 'line')
+  // pts: [{lat, lon, name, mode}]  mode = how the line comes INTO this point ('road' | 'local' = no expressways or toll roads | 'line')
   // legs[i]: line from pts[i] to pts[i+1] -> {mode, ll:[[lat,lon]...], state:'ok'|'wait'|'err', key}
   var S = { map: null, pts: [], legs: [], mode: 'road', veh: 'trailer', hist: [], L: { legs: [], pins: [], marks: null }, queue: [], busy: 0, pcAt: 0, turns: [], route: null };
   try { var hs = sessionStorage.getItem('kn-hist'); if (hs) S.hist = JSON.parse(hs) || []; } catch (e) { S.hist = []; }   // 「元に戻す」 survives a reload in this tab
@@ -639,7 +643,7 @@ function fpDecode(s) {
   }
 
   /* ---------- points & legs ---------- */
-  function legKey(a, b, mode) { return [a.lat.toFixed(6), a.lon.toFixed(6), b.lat.toFixed(6), b.lon.toFixed(6), mode === 'line' ? 'line' : 'road|' + profile()].join(','); }
+  function legKey(a, b, mode) { return [a.lat.toFixed(6), a.lon.toFixed(6), b.lat.toFixed(6), b.lon.toFixed(6), mode === 'line' ? 'line' : 'road|' + profile() + (mode === 'local' ? '|local' : '')].join(','); }
   function addPoint(lat, lon, name, at) {
     pushHist();
     var p = { lat: lat, lon: lon, name: name || '', mode: S.mode };
@@ -671,47 +675,55 @@ function fpDecode(s) {
     S.legs.forEach(function (l) { if (l.key === key && l.state === 'wait') leg = l; });
     if (!leg) { runQueue(); return; }
     S.busy = 1; $('busy').hidden = false;
-    var c = key.split(','), prof = c[4].split('|')[1] || 'osrm';
-    var done = function (ll, why, warn, man, narrow) {
+    var c = key.split(','), prof = c[4].split('|')[1] || 'osrm', local = c[4].split('|')[2] === 'local';
+    var done = function (ll, why, warn, man, narrow, info) {
       S.busy = 0;
       S.legs.forEach(function (l) { if (l.key === key) { if (ll) { l.ll = ll; l.state = 'ok'; l.warn = warn || ''; l.man = man || []; l.narrow = narrow || []; } else { l.state = 'err'; l.why = why || ''; } } });
       if (!ll) toast(why || '道なりの線を計算できませんでした。点を少し動かすか、直線にしてください');
       else if (warn) toast(warn);
+      else if (info) toast(info);
       rebuild(); save();
       setTimeout(runQueue, 350);   // be gentle with the servers
     };
     var ctl = typeof AbortController === 'function' ? new AbortController() : null, to = setTimeout(function () { if (ctl) ctl.abort(); }, 20000);
     var opt = { signal: ctl ? ctl.signal : undefined };
     if (prof === 'osrm') {
-      fetch(OSRM + c[1] + ',' + c[0] + ';' + c[3] + ',' + c[2] + '?overview=full&geometries=geojson&steps=true', opt).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+      var ou = OSRM + c[1] + ',' + c[0] + ';' + c[3] + ',' + c[2] + '?overview=full&geometries=geojson&steps=true' + (S.veh !== 'car' ? '&alternatives=true' : ''), onote = '';
+      fetch(ou + (local ? '&exclude=motorway' : ''), opt).then(function (r) { if (r.ok || !local) return r.ok ? r.json() : null; onote = 'この区間は下道だけで探せなかったので、高速を含めて引きました'; return fetch(ou, opt).then(function (r2) { return r2.ok ? r2.json() : null; }); }).then(function (j) {
         clearTimeout(to);
-        var g = j && j.code === 'Ok' && j.routes && j.routes[0] && j.routes[0].geometry;
-        if (!g || !g.coordinates || g.coordinates.length < 2) { done(null); return; }
-        var man = [];
-        (j.routes[0].legs || []).forEach(function (lg) {
-          (lg.steps || []).forEach(function (st) {
-            var mv = st.maneuver || {}; if (!mv.location || mv.type === 'depart' || mv.type === 'arrive') return;
-            var dg = ((mv.bearing_after - mv.bearing_before + 540) % 360) - 180;
-            if (mv.modifier === 'uturn') dg = 180;
-            man.push({ lat: mv.location[1], lon: mv.location[0], deg: dg });
+        var rs = (j && j.code === 'Ok' && j.routes || []).map(function (rt) {
+          var g = rt.geometry; if (!g || !g.coordinates || g.coordinates.length < 2) return null;
+          var man = [];
+          (rt.legs || []).forEach(function (lg) {
+            (lg.steps || []).forEach(function (st) {
+              var mv = st.maneuver || {}; if (!mv.location || mv.type === 'depart' || mv.type === 'arrive') return;
+              var dg = ((mv.bearing_after - mv.bearing_before + 540) % 360) - 180;
+              if (mv.modifier === 'uturn') dg = 180;
+              man.push({ lat: mv.location[1], lon: mv.location[0], deg: dg });
+            });
           });
-        });
-        done(g.coordinates.map(function (q) { return [q[1], q[0]]; }), '', '', man);
+          var ll = g.coordinates.map(function (q) { return [q[1], q[0]]; });
+          return { ll: ll, man: man, narrow: [], warn: '', len: rt.distance || llDist(ll) };
+        }).filter(Boolean);
+        if (!rs.length) { done(null); return; }
+        var pk = pickRoute(rs), b = rs[pk.i];
+        done(b.ll, '', onote, b.man, [], pk.info);
       }, function () { clearTimeout(to); done(null); });
       return;
     }
-    var truck = /truck/.test(prof), d = dims();
+    var truck = /truck/.test(prof), d = rdims();
     var srv = prof.indexOf('srv-') === 0;
-    var base = srv ? 'api/here/route?origin=' + c[0] + ',' + c[1] + '&destination=' + c[2] + ',' + c[3] + '&mode=' + (truck ? 'truck&veh=' + S.veh + '&L=' + d.L + '&W=' + d.W + '&H=' + d.H + '&T=' + d.T : 'car')
-      : 'https://router.hereapi.com/v8/routes?origin=' + c[0] + ',' + c[1] + '&destination=' + c[2] + ',' + c[3] + '&return=polyline,actions&apiKey=' + encodeURIComponent(hereKey());
+    var base = srv ? 'api/here/route?origin=' + c[0] + ',' + c[1] + '&destination=' + c[2] + ',' + c[3] + (local ? '&hw=0' : '') + '&mode=' + (truck ? 'truck&alt=1&veh=' + S.veh + '&L=' + d.L + '&W=' + d.W + '&H=' + d.H + '&T=' + d.T : 'car')
+      : 'https://router.hereapi.com/v8/routes?origin=' + c[0] + ',' + c[1] + '&destination=' + c[2] + ',' + c[3] + '&return=polyline,actions&apiKey=' + encodeURIComponent(hereKey()) + (truck ? '&alternatives=2' : '');
     if (srv) opt.headers = { 'x-kn-code': licCode() };
     if (!srv) base += truck ? '&transportMode=truck&vehicle[type]=' + (S.veh === 'trailer' ? 'tractor' : 'straightTruck') + (S.veh === 'trailer' ? '&vehicle[trailerCount]=1' : '') +
-      '&vehicle[grossWeight]=' + Math.round(d.T * 1000) + '&vehicle[height]=' + Math.round(d.H * 100) + '&vehicle[width]=' + Math.round(d.W * 100) + '&vehicle[length]=' + Math.round(d.L * 100)
+      (d.T > 0 ? '&vehicle[grossWeight]=' + Math.round(d.T * 1000) : '') + (d.H > 0 ? '&vehicle[height]=' + Math.round(d.H * 100) : '') + (d.W > 0 ? '&vehicle[width]=' + Math.round(d.W * 100) : '') + (d.L > 0 ? '&vehicle[length]=' + Math.round(d.L * 100) : '')
       : '&transportMode=car';
     // extras: road class of each stretch, and (for trucks) avoid turns that are hard for big vehicles and U-turns
-    var extra = srv ? '' : '&spans=functionalClass' + (truck ? '&avoid[features]=difficultTurns,uTurns' : '');
+    var feats = (truck ? ['difficultTurns', 'uTurns'] : []).concat(local ? ['controlledAccessHighway', 'tollRoad'] : []);
+    var extra = srv ? '' : '&spans=functionalClass' + (feats.length ? '&avoid[features]=' + feats.join(',') : '');
     function get(u) { return fetch(u, opt).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, status: r.status, j: j }; }, function () { return { ok: false, status: r.status, j: null }; }); }); }
-    get(base + extra).then(function (x) { return (!x.ok && x.status === 400) ? get(srv ? base + '&avoid=0' : base) : x; }).then(function (x) {
+    get(base + extra).then(function (x) { return (!x.ok && x.status === 400) ? get(srv ? base + '&avoid=0' : base + (local ? '&avoid[features]=controlledAccessHighway,tollRoad' : '')) : x; }).then(function (x) {
       clearTimeout(to);
       var j = x.j || {};
       if (!x.ok) {
@@ -722,12 +734,18 @@ function fpDecode(s) {
           : 'HEREでルートを出せませんでした（' + x.status + (j.title ? '：' + j.title : '') + '）';
         done(null, why); return;
       }
-      var r0 = j.routes && j.routes[0];
-      if (!r0 || !r0.sections || !r0.sections.length) {
+      var rs = (j.routes || []).filter(function (r) { return r && r.sections && r.sections.length; });
+      if (!rs.length) {
         done(null, truck ? 'この車の大きさで通れる道が見つかりませんでした。点の位置を変えてみてください' : 'ルートが見つかりませんでした'); return;
       }
+      try { rs = rs.map(readHere).filter(function (r) { return r.ll.length >= 2; }); } catch (e) { done(null, 'HEREの線を読めませんでした'); return; }
+      if (!rs.length) { done(null); return; }
+      var pk = pickRoute(rs), b = rs[pk.i];
+      done(b.ll, '', b.warn, b.man, b.narrow, pk.info);
+    }, function () { clearTimeout(to); done(null, 'HEREに接続できませんでした（電波を確認してください）'); });
+  }
+  function readHere(r0) {
       var ll = [], warn = '', man = [], narrow = [];
-      try {
         r0.sections.forEach(function (sec) {
           var pl = fpDecode(sec.polyline);
           (sec.actions || []).forEach(function (ac) {
@@ -745,10 +763,20 @@ function fpDecode(s) {
           pl.forEach(function (q) { var l = ll[ll.length - 1]; if (!l || l[0] !== q[0] || l[1] !== q[1]) ll.push(q); });
           (sec.notices || []).forEach(function (n) { if (n.severity === 'critical' || /violat/i.test(n.code || '')) warn = 'この区間に、車の大きさ・重さの規制にかかる道が含まれている可能性があります'; });
         });
-      } catch (e) { done(null, 'HEREの線を読めませんでした'); return; }
-      if (ll.length < 2) { done(null); return; }
-      done(ll, '', warn, man, narrow);
-    }, function () { clearTimeout(to); done(null, 'HEREに接続できませんでした（電波を確認してください）'); });
+      return { ll: ll, warn: warn, man: man, narrow: narrow, len: llDist(ll) };
+  }
+  // of the candidate lines, keep the one with the fewest turns to check on the swept-path checker
+  // (a size/weight warning counts as very bad, small local roads and extra distance count a little)
+  function pickRoute(rs) {
+    if (rs.length < 2 || S.veh === 'car') return { i: 0, info: '' };
+    var lim = LIMIT[S.veh] || 999, minLen = Math.min.apply(null, rs.map(function (r) { return r.len; }));
+    var sc = rs.map(function (r) {
+      var n = r.man.filter(function (m) { return Math.abs(m.deg) >= lim; }).length, nar = 0;
+      r.narrow.forEach(function (sg) { nar += llDist(sg); });
+      return { n: n, s: (r.warn ? 100 : 0) + n + nar / 200 + (r.len - minLen) / 2000 + (r.len > minLen * 1.3 ? 50 : 0) };
+    });
+    var bi = 0; sc.forEach(function (x, i) { if (x.s < sc[bi].s - 0.01) bi = i; });
+    return { i: bi, info: bi && sc[bi].n < sc[0].n ? '曲がる所の少ない道にしました（軌跡確認 ' + sc[0].n + '→' + sc[bi].n + 'か所）' : '' };
   }
   function H(a, b) { return KN.hav({ lat: a[0], lon: a[1] }, { lat: b[0], lon: b[1] }); }
   function cum(a) { var c = [0]; for (var i = 1; i < a.length; i++) c.push(c[i - 1] + H(a[i - 1], a[i])); return c; }
@@ -834,7 +862,7 @@ function fpDecode(s) {
     var title = i === 0 ? '出発地' : (i === n - 1 ? '到着地' : (i + ' 番目の点'));
     var h = '<div class="pop" data-i="' + i + '"><h3>' + title + '</h3>' +
       '<input class="pname" type="text" maxlength="30" placeholder="名前（例：〇〇倉庫）。付けると案内で読み上げます" value="' + esc(p.name) + '">';
-    if (i > 0) h += '<p>ここまでの線</p><div class="pbtns" style="margin-bottom:8px"><button data-act="road" class="' + (p.mode !== 'line' ? 'on' : '') + '">道なり</button><button data-act="line" class="' + (p.mode === 'line' ? 'on' : '') + '">直線</button></div>';
+    if (i > 0) h += '<p>ここまでの線</p><div class="pbtns" style="margin-bottom:8px"><button data-act="road" class="' + (p.mode !== 'line' && p.mode !== 'local' ? 'on' : '') + '">道なり</button><button data-act="local" class="' + (p.mode === 'local' ? 'on' : '') + '">下道</button><button data-act="line" class="' + (p.mode === 'line' ? 'on' : '') + '">直線</button></div>';
     h += '<div class="pbtns"><button data-act="del" class="del">この点を消す</button></div></div>';
     return h;
   }
@@ -1202,12 +1230,19 @@ function fpDecode(s) {
   }
   function showDims() {
     var on = S.veh !== 'car'; $('dims').hidden = !on; if (!on) return;
-    var d = dims(); $('dL').value = d.L; $('dW').value = d.W; $('dH').value = d.H; $('dT').value = d.T;
+    var d = dims(), tr = S.veh === 'trailer';
+    $('dHs').hidden = $('dTs').hidden = tr; $('dgrid').classList.toggle('two', tr);
+    $('dimsLbl').textContent = tr ? 'トレーラーの全長・全幅（通れない道を避けるのに使います）' : '車の大きさ・重さ（通れない道を避けるのに使います）';
+    $('dL').value = d.L; $('dW').value = d.W; $('dH').value = d.H; $('dT').value = d.T;
+  }
+  function putDims(d) {
+    try { localStorage.setItem(DIMS + S.veh, JSON.stringify(d)); } catch (e) {}
+    showDims(); syncLegs(); rebuild(); save();
   }
   function setChips(attr, val) { Array.prototype.forEach.call(document.querySelectorAll('[' + attr + ']'), function (b) { b.classList.toggle('on', b.getAttribute(attr) === val); }); }
   function bind() {
     Array.prototype.forEach.call(document.querySelectorAll('[data-mode]'), function (b) {
-      b.addEventListener('click', function () { S.mode = b.getAttribute('data-mode'); setChips('data-mode', S.mode); toast(S.mode === 'road' ? '次の線は道なりに引きます' : '次の線は直線で引きます'); });
+      b.addEventListener('click', function () { S.mode = b.getAttribute('data-mode'); setChips('data-mode', S.mode); toast(S.mode === 'road' ? '次の線は道なりに引きます' : S.mode === 'local' ? '次の線は下道（高速・有料道路を使わない）で引きます' : '次の線は直線で引きます'); });
     });
     Array.prototype.forEach.call(document.querySelectorAll('[data-veh]'), function (b) {
       b.addEventListener('click', function () { if (S.srv && !S.pro && b.getAttribute('data-veh') !== 'car') { openPay('truck'); return; } S.veh = b.getAttribute('data-veh'); setChips('data-veh', S.veh); try { localStorage.setItem(VEH, S.veh); } catch (e) {} showDims(); syncLegs(); rebuild(); save(); });
@@ -1222,9 +1257,7 @@ function fpDecode(s) {
     $('hereTest').addEventListener('click', hereTest);
     ['dL', 'dW', 'dH', 'dT'].forEach(function (id) {
       $(id).addEventListener('change', function () {
-        var d = { L: +$('dL').value || 0, W: +$('dW').value || 0, H: +$('dH').value || 0, T: +$('dT').value || 0 };
-        try { localStorage.setItem(DIMS + S.veh, JSON.stringify(d)); } catch (e) {}
-        syncLegs(); rebuild(); save();
+        putDims({ L: +$('dL').value || 0, W: +$('dW').value || 0, H: +$('dH').value || 0, T: +$('dT').value || 0 });
       });
     });
     $('clear').addEventListener('click', function () { if (!S.pts.length) return; pushHist(); S.pts = []; S.legs = []; rebuild(); save(); toast('全部消しました（「元に戻す」で戻せます）'); });
