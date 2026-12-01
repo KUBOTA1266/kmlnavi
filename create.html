@@ -1711,7 +1711,7 @@ function fpDecode(s) {
   // dfz で保存: the intersections the drawn line passes through, in driving order
   function writeDfz() {
     if (!needPlus()) return;
-    if (S.pts.length < 2 || S.legs.some(function (l) { return l.state !== 'ok'; })) { toast('線の計算が終わってから押してください'); return; }
+    if (S.pts.length < 2 || S.legs.some(function (l) { return l.state === 'wait'; })) { toast('線の計算が終わってから押してください'); return; }   // a line that could not be calculated counts as straight
     var line = fullLine(), s = 90, w = 180, n = -90, e = -180;
     line.forEach(function (q) { s = Math.min(s, q[0]); n = Math.max(n, q[0]); w = Math.min(w, q[1]); e = Math.max(e, q[1]); });
     $('busy').hidden = false; toast('道路情報便覧の交差点と照らし合わせています…');
