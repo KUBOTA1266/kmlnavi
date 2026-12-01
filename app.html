@@ -87,6 +87,7 @@ body.routeview #attrBox{top:calc(66px + var(--safe-t))}
 .plans b{color:var(--sign)}
 .plans .ps{margin:2px 0 0;color:var(--sub);font-size:12.5px}
 .convgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.convnote{font-size:14px;line-height:1.6;margin:0 0 10px;color:inherit;opacity:.85}
 .convgrid .btn{text-decoration:none;color:inherit;font-size:16px;min-height:50px}
 body.navon #layerBtn{display:none}
 #recenter{bottom:calc(var(--barh,150px) + 12px);background:var(--sign);color:#fff}
@@ -171,15 +172,14 @@ input[type=text]{width:100%;min-height:48px;border-radius:10px;border:1.5px soli
     <a class="btn" href="create.html" style="text-decoration:none;color:inherit">地図でルートを作る</a>
     <button id="demoStart" class="btn" hidden>デモ走行で試す：<span id="demoName"></span></button>
   </div>
-  <h3 class="convh">ファイルの変換 <span class="free">プロ版</span></h3>
+  <h3 class="convh">許可証のファイルから <span class="free">プロ版</span></h3>
+  <p class="convnote">bin・tks・dfz はルート作成で開いて、<b>地図で確かめてから</b>KMLで保存します（そのままKMLにすると、許可された道からずれることがあるため）。</p>
   <div class="convgrid">
-    <a class="btn" href="create.html#conv=tks">tks → KML</a>
-    <a class="btn" href="create.html#conv=bin">bin → KML</a>
-    <a class="btn" href="create.html#conv=dfz">dfz → KML</a>
+    <a class="btn" href="create.html#conv=bin">bin・tks・dfzを開く</a>
     <a class="btn" href="create.html#conv=kml">KML → dfz</a>
   </div>
   <div class="plans" id="plans">
-    <p><b>プロ版</b> 月980円：トラック・トレーラーの大きさでルートを作る、ファイルの変換、KML・dfzの保存</p>
+    <p><b>プロ版</b> 月980円：トラック・トレーラーの大きさでルートを作る、許可証ファイルの読み込み、KML・dfzの保存</p>
     <p><b>プロ＋</b> 月1,980円：プロ版に加えて、ルートの候補探しと、高さ・重さのチェック</p>
     <p class="ps">どちらも最初の30日間は無料です。申し込みは「地図でルートを作る」の画面から。</p>
   </div>

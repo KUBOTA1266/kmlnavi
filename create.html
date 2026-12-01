@@ -234,7 +234,7 @@ body.pmini #toast{bottom:calc(96px + var(--safe-b))}
       <button class="btn" id="clear">全部消す</button>
     </div>
     <input type="file" id="dfzFile" hidden>
-    <p class="note">地図を長押しすると点を置けます。「binを開く」「tksを開く」で、許可証・申請データの交差点番号からルートを作れます。点はドラッグで動かせます。線を長押しすると、そこに点を足せます。道順は「道順」の▲▼で入れ替えられます。点をタップすると、名前の変更・削除・線の引き方の切り替えができます。<br>オレンジの丸は、車の種類から見て旋回軌跡を確認したほうがよい曲がり角です（目安）。<br>HEREのキーがないときの道なりの線は、試作用の公開サーバー（OSRM・OpenStreetMap）で、普通車向けの道順です。HEREのトラックのルートも、日本の規制データがすべて入っているとは限りません。どちらの場合も、特殊車両の許可ルートと必ず照らし合わせてください。</p>
+    <p class="note">地図を長押しすると点を置けます。「binを開く」「tksを開く」で、許可証・申請データの交差点番号からルートを作れます。点はドラッグで動かせます。線を長押しすると、そこに点を足せます。道順は「道順」の ≡ をドラッグして入れ替えられます。あとから足した点は e1、e2 … と表示されます。点をタップすると、名前の変更・削除・線の引き方の切り替えができます。<br>オレンジの丸は、車の種類から見て旋回軌跡を確認したほうがよい曲がり角です（目安）。<br>HEREのキーがないときの道なりの線は、試作用の公開サーバー（OSRM・OpenStreetMap）で、普通車向けの道順です。HEREのトラックのルートも、日本の規制データがすべて入っているとは限りません。どちらの場合も、特殊車両の許可ルートと必ず照らし合わせてください。</p>
     <p class="note">作った線をもとにした運転で起きた事故・損害について、rigvant は責任を負いかねます（利用規約 第6条）。</p>
   </div>
 </section>
@@ -2067,13 +2067,13 @@ function fpDecode(s) {
       if (typeof done === 'function') done(ids.length, gaps);
     }, function (e) { $('busy').hidden = !S.busy && !S.queue.length; bnFail(e); });
   }
-  var CONV = { tks: ['tks を KML に変換', 'tks（申請書ファイル）'], bin: ['bin を KML に変換', 'bin（申請データ・許可証）'], dfz: ['dfz を KML に変換', 'dfz（経路情報データ）'], kml: ['KML を dfz に変換', 'KML'] };
+  var CONV = { tks: ['tks からルートを作る', 'tks（申請書ファイル）'], bin: ['許可証のファイルからルートを作る', 'bin・tks・dfz・lzh'], dfz: ['dfz からルートを作る', 'dfz（経路情報データ）'], kml: ['KML を dfz に変換', 'KML'] };
   function convInit() {
     var m = /#conv=(tks|bin|dfz|kml)\b/.exec(location.hash); if (!m) return;
     S.conv = m[1];
     try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
     var T = CONV[S.conv];
-    modal('<h2>' + T[0] + '</h2><p>' + T[1] + ' のファイルを選んでください。' + (S.conv === 'kml' ? '線が通る交差点を道路情報便覧で調べて、dfzにします。' : '交差点番号の場所に線を引いて、KMLにします。') + '</p>' +
+    modal('<h2>' + T[0] + '</h2><p>' + T[1] + ' のファイルを選んでください。' + (S.conv === 'kml' ? '線が通る交差点を道路情報便覧で調べて、dfzにします。' : '交差点番号の場所に点を置いて、道なりに線を引きます。KMLの保存は、地図で確かめてからです。') + '</p>' +
       '<button class="btn primary" data-act="convPick">ファイルを選ぶ</button><button class="btn" data-act="close">やめて、地図でルートを作る</button>');
   }
   function whenReady(cb) {   // after the road lines are calculated (at most 30 s)
@@ -2090,8 +2090,10 @@ function fpDecode(s) {
         });
         return;
       }
-      modal('<h2>KMLができました</h2><p>' + esc(routeName()) + '・' + fmtKm(llDist(fullLine())) + '</p>' +
-        '<button class="btn primary" data-act="convSave">KMLを保存</button><button class="btn" data-act="convShare">送る（SMSなど）</button><button class="btn" data-act="close">地図で確かめる・直す</button>');
+      modal('<h2>線ができました（まだ保存していません）</h2><p>' + esc(routeName()) + '・' + fmtKm(llDist(fullLine())) + '</p>' +
+        '<p>交差点の間は、便覧の道をもとに道なりでつないだ線です。<b>許可された道からずれることがある</b>ので、許可証の経路図と、曲がる交差点ごとに照らし合わせてください。</p>' +
+        '<p>ずれている所は、線を長押しして点を足すか、点をドラッグして直します。直したら「KMLを保存」で保存します。</p>' +
+        '<button class="btn primary" data-act="close">地図で確かめる</button>');
     });
   }
   function download() {
