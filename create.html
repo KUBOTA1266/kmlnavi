@@ -13,7 +13,17 @@
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0;height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP","Yu Gothic",Meiryo,sans-serif;color:var(--ink);background:#e9ecef;-webkit-text-size-adjust:100%}
 #mapWrap{position:fixed;inset:0;overflow:hidden;z-index:0}
-#map{position:absolute;inset:0;background:#e9ecef}
+#map{position:absolute;inset:0;background:#e9ecef;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+#map input{-webkit-user-select:text;user-select:text}
+.order label{display:block;font-size:13px;color:var(--sub);margin:0 0 6px}
+#ordList{list-style:none;margin:0 0 8px;padding:0;display:flex;flex-direction:column;gap:6px}
+#ordList li{display:flex;align-items:center;gap:6px;border:1.5px solid var(--line);border-radius:10px;padding:3px 4px 3px 8px}
+#ordList .bd{flex:none;width:28px;height:28px;border-radius:50%;border:2px solid var(--sign);color:var(--sign);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:13px}
+#ordList .bd.s{background:#16a34a;border-color:#16a34a;color:#fff}
+#ordList .bd.g{background:var(--danger);border-color:var(--danger);color:#fff}
+#ordList .nm{flex:1;min-width:0;min-height:42px;border:0;background:none;padding:0;text-align:left;font-size:15px;font-weight:700;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#ordList .mv{flex:none;width:46px;min-height:42px;border-radius:8px;border:1.5px solid var(--line);background:#fff;font-size:17px;font-weight:800;color:var(--ink)}
+#ordList .mv:disabled{opacity:.25}
 button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
 [hidden]{display:none!important}
 .btn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:52px;border-radius:12px;border:1.5px solid var(--line);background:var(--bg);font-size:16px;font-weight:700;padding:0 14px;text-decoration:none;color:var(--ink)}
@@ -96,10 +106,22 @@ button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:tra
 #toast.show{opacity:1}
 #busy{position:absolute;right:12px;top:calc(76px + var(--safe-t));z-index:1001;background:#fff;border-radius:16px;padding:6px 12px;font-size:13px;font-weight:700;box-shadow:0 3px 12px rgba(0,0,0,.2)}
 .leaflet-top.leaflet-left{top:calc(70px + var(--safe-t))}
+
+/* PC・横長の画面: 左に操作パネル、右いっぱいに地図 */
+@media (min-width: 900px) {
+  :root{--side:min(420px,42vw)}
+  #mapWrap{left:var(--side)}
+  #top{left:12px;right:auto;width:calc(var(--side) - 24px);top:12px}
+  #panel{top:0;bottom:0;left:0;right:auto;width:var(--side);max-height:none;border-radius:0;padding:84px 16px 16px;box-shadow:4px 0 18px rgba(0,0,0,.14)}
+  .grip{display:none}
+  .more{display:block}
+  #toast{bottom:24px;left:calc(var(--side) + (100% - var(--side)) / 2)}
+  #results{max-height:calc(100dvh - 90px);overflow:auto}
+}
 </style>
 </head>
 <body>
-<div id="mapWrap"><div id="map" role="application" aria-label="地図。タップすると点を置きます"></div></div>
+<div id="mapWrap"><div id="map" role="application" aria-label="地図。長押しすると点を置きます"></div></div>
 
 <div id="top">
   <form class="sbox" id="sForm" role="search">
@@ -118,7 +140,7 @@ button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:tra
     <div class="stat"><small>点</small><b id="stPts">0</b></div>
     <div class="stat warn"><small>軌跡確認</small><b id="stTurn">0か所</b></div>
   </div>
-  <p id="hint">地図をタップして、出発地を置いてください。</p>
+  <p id="hint">地図を長押しして、出発地を置いてください。</p>
   <div class="row" role="group" aria-label="次の線の引き方">
     <label>次の線の引き方</label>
     <button class="chip on" data-mode="road">道なり</button>
@@ -132,6 +154,11 @@ button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:tra
   </div>
   <div id="acct" class="acct" hidden></div>
   <div class="more">
+    <div class="order" id="order" hidden>
+      <label>道順（▲▼で入れ替え。名前を押すとその点へ）</label>
+      <ol id="ordList"></ol>
+      <div class="row"><button class="chip" id="rev">逆向きにする（出発地と到着地を入れ替え）</button></div>
+    </div>
     <input id="rName" type="text" maxlength="40" placeholder="ルート名（例：神野から佐久間）" autocomplete="off">
     <div class="row" role="group" aria-label="車の種類">
       <label>車の種類（軌跡確認の印をつける曲がり角が変わります）</label>
@@ -157,7 +184,7 @@ button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:tra
       <button class="btn" id="save" disabled>KMLを保存</button>
       <button class="btn" id="clear">全部消す</button>
     </div>
-    <p class="note">点はドラッグで動かせます。線をタップすると、そこに点を足せます。点をタップすると、名前の変更・削除・線の引き方の切り替えができます。<br>オレンジの丸は、車の種類から見て旋回軌跡を確認したほうがよい曲がり角です（目安）。<br>HEREのキーがないときの道なりの線は、試作用の公開サーバー（OSRM・OpenStreetMap）で、普通車向けの道順です。HEREのトラックのルートも、日本の規制データがすべて入っているとは限りません。どちらの場合も、特殊車両の許可ルートと必ず照らし合わせてください。</p>
+    <p class="note">地図を長押しすると点を置けます。点はドラッグで動かせます。線を長押しすると、そこに点を足せます。道順は「道順」の▲▼で入れ替えられます。点をタップすると、名前の変更・削除・線の引き方の切り替えができます。<br>オレンジの丸は、車の種類から見て旋回軌跡を確認したほうがよい曲がり角です（目安）。<br>HEREのキーがないときの道なりの線は、試作用の公開サーバー（OSRM・OpenStreetMap）で、普通車向けの道順です。HEREのトラックのルートも、日本の規制データがすべて入っているとは限りません。どちらの場合も、特殊車両の許可ルートと必ず照らし合わせてください。</p>
     <p class="note">作った線をもとにした運転で起きた事故・損害について、rigvant は責任を負いかねます（利用規約 第6条）。</p>
   </div>
 </section>
@@ -618,16 +645,35 @@ function fpDecode(s) {
   function initMap() {
     if (typeof L === 'undefined') { toast('地図を読み込めませんでした。電波を確認してください'); return; }
     var gsi = '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル</a>';
-    S.map = L.map('map', { zoomControl: false, attributionControl: false }).setView([36.06, 136.22], 10);
+    S.map = L.map('map', { zoomControl: false, attributionControl: false, tapHold: true }).setView([36.06, 136.22], 10);
     S.attr = L.control.attribution({ position: 'topleft' }).addTo(S.map);
     S.attr.addAttribution('ルート計算 <a href="https://project-osrm.org/" target="_blank" rel="noopener">OSRM</a> / &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>');
     L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png', { maxZoom: 18, attribution: gsi }).addTo(S.map);
-    S.map.on('click', function (e) {
+    // a pin is dropped with a long press (phones: Leaflet's long-press "contextmenu"; PC: hold the mouse button, or right-click)
+    S.map.on('contextmenu', function (e) { if (e.originalEvent && e.originalEvent.preventDefault) e.originalEvent.preventDefault(); dropPin(e.latlng); });
+    var ht = null, hp = null, lastTouch = 0;
+    S.map.getContainer().addEventListener('touchstart', function () { lastTouch = Date.now(); }, { passive: true });
+    S.map.on('mousedown', function (e) {
+      var oe = e.originalEvent || {};
+      if (oe.button !== 0 || Date.now() - lastTouch < 1500 || (oe.pointerType && oe.pointerType !== 'mouse')) return;
+      hp = e.containerPoint; clearTimeout(ht);
+      ht = setTimeout(function () { ht = null; dropPin(S.map.containerPointToLatLng(hp)); }, 550);
+    });
+    S.map.on('mousemove', function (e) { if (ht && hp && e.containerPoint.distanceTo(hp) > 8) { clearTimeout(ht); ht = null; } });
+    S.map.on('mouseup dragstart zoomstart', function () { clearTimeout(ht); ht = null; });
+    S.map.on('click', function () {
       if (Date.now() - S.pcAt < 450) return;          // that tap only closed a popup
-      addPoint(e.latlng.lat, e.latlng.lng, '');
+      if (S.lpAt && Date.now() - S.lpAt < 5000) { S.lpAt = 0; return; }   // the release of a long press
+      toast('点を置くときは、地図を長押ししてください');
     });
     S.map.on('popupclose', function () { S.pcAt = Date.now(); });
     S.map.on('popupopen', function (e) { wirePopup(e.popup); });
+  }
+
+  function dropPin(ll) {
+    S.lpAt = Date.now();
+    try { if (navigator.vibrate) navigator.vibrate(20); } catch (e) {}
+    addPoint(ll.lat, ll.lng, '');
   }
 
   /* ---------- history ---------- */
@@ -652,6 +698,34 @@ function fpDecode(s) {
   }
   function movePoint(i, lat, lon) { pushHist(); S.pts[i].lat = lat; S.pts[i].lon = lon; syncLegs(); rebuild(); save(); }
   function delPoint(i) { pushHist(); S.pts.splice(i, 1); syncLegs(); rebuild(); save(); }
+  // swap two points in the route order; the way each line is drawn (道なり/下道/直線) stays with its place in the order
+  function swapPts(i, j) {
+    if (j < 0 || j >= S.pts.length || i === j) return;
+    pushHist();
+    var a = S.pts[i], b = S.pts[j], ma = a.mode, mb = b.mode;
+    S.pts[i] = b; S.pts[j] = a; b.mode = ma; a.mode = mb;
+    syncLegs(); rebuild(); save();
+    toast('道順を入れ替えました（「元に戻す」で戻せます）');
+  }
+  function reversePts() {
+    if (S.pts.length < 2) return;
+    pushHist();
+    var n = S.pts.length, modes = S.pts.map(function (p) { return p.mode; });
+    S.pts.reverse();
+    S.pts.forEach(function (p, k) { p.mode = k ? modes[n - k] || 'road' : 'road'; });
+    syncLegs(); rebuild(); save();
+    toast('逆向きにしました（「元に戻す」で戻せます）');
+  }
+  function renderOrder() {
+    var n = S.pts.length; $('order').hidden = n < 2; if (n < 2) { $('ordList').innerHTML = ''; return; }
+    $('ordList').innerHTML = S.pts.map(function (p, i) {
+      var bd = i === 0 ? '<span class="bd s">出</span>' : i === n - 1 ? '<span class="bd g">着</span>' : '<span class="bd">' + i + '</span>';
+      var nm = p.name || (i === 0 ? '出発地' : i === n - 1 ? '到着地' : i + ' 番目の点');
+      return '<li>' + bd + '<button class="nm" data-go="' + i + '">' + esc(nm) + '</button>' +
+        '<button class="mv" data-sw="' + i + ',' + (i - 1) + '" aria-label="ひとつ前へ"' + (i ? '' : ' disabled') + '>▲</button>' +
+        '<button class="mv" data-sw="' + i + ',' + (i + 1) + '" aria-label="ひとつ後ろへ"' + (i < n - 1 ? '' : ' disabled') + '>▼</button></li>';
+    }).join('');
+  }
   // keep legs in step with points; reuse a computed line when its two ends and mode are unchanged
   function syncLegs() {
     var old = {}, legs = [], need = [];
@@ -834,7 +908,8 @@ function fpDecode(s) {
       S.legs.forEach(function (l, i) {
         var casing = L.polyline(l.ll, { color: '#fff', weight: 10, opacity: 0.9, interactive: false }).addTo(m);
         var line = L.polyline(l.ll, { color: l.state === 'err' ? '#c4161c' : l.warn ? '#e8730c' : '#1546c8', weight: 6, opacity: l.state === 'wait' ? 0.45 : 1, dashArray: l.state === 'ok' ? null : '8 10', bubblingMouseEvents: false }).addTo(m);
-        line.on('click', function (e) { insertOnLeg(i, e.latlng); });
+        line.on('contextmenu', function (e) { if (e.originalEvent && e.originalEvent.preventDefault) e.originalEvent.preventDefault(); S.lpAt = Date.now(); insertOnLeg(i, e.latlng); });
+        line.on('click', function () { if (S.lpAt && Date.now() - S.lpAt < 5000) { S.lpAt = 0; return; } toast('点を足すときは、線を長押ししてください'); });
         S.L.legs.push(casing, line);
         (l.narrow || []).forEach(function (seg) { S.L.legs.push(L.polyline(seg, { color: '#ff8a00', weight: 5, dashArray: '2 9', lineCap: 'round', interactive: false }).addTo(m)); });
       });
@@ -845,7 +920,7 @@ function fpDecode(s) {
         S.L.pins.push(mk);
       });
     }
-    analyse(); stats();
+    analyse(); stats(); renderOrder();
   }
   function insertOnLeg(i, latlng) {
     if (!S.legs[i]) return;
@@ -863,6 +938,7 @@ function fpDecode(s) {
     var h = '<div class="pop" data-i="' + i + '"><h3>' + title + '</h3>' +
       '<input class="pname" type="text" maxlength="30" placeholder="名前（例：〇〇倉庫）。付けると案内で読み上げます" value="' + esc(p.name) + '">';
     if (i > 0) h += '<p>ここまでの線</p><div class="pbtns" style="margin-bottom:8px"><button data-act="road" class="' + (p.mode !== 'line' && p.mode !== 'local' ? 'on' : '') + '">道なり</button><button data-act="local" class="' + (p.mode === 'local' ? 'on' : '') + '">下道</button><button data-act="line" class="' + (p.mode === 'line' ? 'on' : '') + '">直線</button></div>';
+    if (n > 1) h += '<p>道順</p><div class="pbtns" style="margin-bottom:8px">' + (i > 0 ? '<button data-act="up">▲ 前と入れ替え</button>' : '') + (i < n - 1 ? '<button data-act="dn">▼ 後ろと入れ替え</button>' : '') + '</div>';
     h += '<div class="pbtns"><button data-act="del" class="del">この点を消す</button></div></div>';
     return h;
   }
@@ -872,7 +948,7 @@ function fpDecode(s) {
     if (box && box.getAttribute('data-i') != null) {
       var i = +box.getAttribute('data-i');
       var inp = box.querySelector('.pname');
-      if (inp) inp.addEventListener('change', function () { if (!S.pts[i]) return; pushHist(); S.pts[i].name = inp.value.trim().slice(0, 30); save(); analyse(); stats(); });
+      if (inp) inp.addEventListener('change', function () { if (!S.pts[i]) return; pushHist(); S.pts[i].name = inp.value.trim().slice(0, 30); save(); analyse(); stats(); renderOrder(); });
       Array.prototype.forEach.call(box.querySelectorAll('button[data-act]'), function (b) {
         b.addEventListener('click', function () {
           var act = b.getAttribute('data-act');
@@ -880,6 +956,8 @@ function fpDecode(s) {
           if (inp && inp.value.trim() !== S.pts[i].name) S.pts[i].name = inp.value.trim().slice(0, 30);
           S.map.closePopup();
           if (act === 'del') delPoint(i);
+          else if (act === 'up') swapPts(i, i - 1);
+          else if (act === 'dn') swapPts(i, i + 1);
           else { pushHist(); S.pts[i].mode = act; syncLegs(); rebuild(); save(); }
         });
       });
@@ -946,11 +1024,11 @@ function fpDecode(s) {
     $('stTurn').textContent = (S.veh === 'car' ? '—' : (S.nCheck || 0) + 'か所');
     var ok = S.pts.length >= 2 && !wait;
     ['goNav', 'share', 'save'].forEach(function (id) { $(id).disabled = !ok; });
-    $('hint').textContent = !S.pts.length ? '地図をタップして、出発地を置いてください。'
-      : S.pts.length === 1 ? '次に、通りたい道の先をタップしてください。最後に置いた点が到着地になります。'
+    $('hint').textContent = !S.pts.length ? '地図を長押しして、出発地を置いてください。'
+      : S.pts.length === 1 ? '次に、通りたい道の先を長押ししてください。最後に置いた点が到着地になります。'
       : wait ? '道なりの線を計算しています…'
       : narrowM() > 30 ? 'オレンジの点線（約' + fmtKm(narrowM()) + '）は、HEREが細い生活道路と判断した区間です。大型車で通れるか確かめるか、点を動かして広い道に変えてください。'
-      : '曲がり角の手前で線がずれたら、線をタップして点を足し、ドラッグで道に合わせてください。';
+      : '曲がり角の手前で線がずれたら、線を長押しして点を足し、ドラッグで道に合わせてください。';
     $('busy').hidden = !S.busy && !S.queue.length;
   }
 
@@ -1248,6 +1326,13 @@ function fpDecode(s) {
       b.addEventListener('click', function () { if (S.srv && !S.pro && b.getAttribute('data-veh') !== 'car') { openPay('truck'); return; } S.veh = b.getAttribute('data-veh'); setChips('data-veh', S.veh); try { localStorage.setItem(VEH, S.veh); } catch (e) {} showDims(); syncLegs(); rebuild(); save(); });
     });
     $('undo').addEventListener('click', undo);
+    $('rev').addEventListener('click', reversePts);
+    $('ordList').addEventListener('click', function (e) {
+      var b = e.target.closest && e.target.closest('button'); if (!b) return;
+      if (b.hasAttribute('data-sw')) { var s = b.getAttribute('data-sw').split(','); swapPts(+s[0], +s[1]); return; }
+      var i = +b.getAttribute('data-go'), p = S.pts[i];
+      if (p && S.map) { S.map.setView([p.lat, p.lon], Math.max(S.map.getZoom(), 15)); if (S.L.pins[i]) S.L.pins[i].openPopup(); }
+    });
     $('hereSave').addEventListener('click', function () {
       var v = $('hereKey').value.replace(/\s+/g, '');
       try { if (v) localStorage.setItem(HKEY, v); else localStorage.removeItem(HKEY); } catch (e) {}
