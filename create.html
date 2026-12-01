@@ -24,6 +24,11 @@ html,body{margin:0;height:100%;overflow:hidden;font-family:-apple-system,BlinkMa
 #ordList .nm{flex:1;min-width:0;min-height:42px;border:0;background:none;padding:0;text-align:left;font-size:15px;font-weight:700;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #ordList .mv{flex:none;width:46px;min-height:42px;border-radius:8px;border:1.5px solid var(--line);background:#fff;font-size:17px;font-weight:800;color:var(--ink)}
 #ordList .mv:disabled{opacity:.25}
+#ordList .bd.e{border-color:#7c3aed;color:#7c3aed;font-size:12px}
+#ordList .grab{flex:none;width:52px;min-height:42px;border-radius:8px;border:1.5px solid var(--line);background:var(--soft);font-size:20px;font-weight:800;color:var(--sub);touch-action:none;cursor:grab;-webkit-user-select:none;user-select:none}
+#ordList li.drag{position:relative;z-index:2;background:#fff;box-shadow:0 6px 18px rgba(0,0,0,.22);border-color:var(--sign)}
+#ordList li.drag .grab{cursor:grabbing;background:var(--sign);color:#fff;border-color:var(--sign)}
+#ordList.dragging li:not(.drag){transition:transform .12s}
 button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
 [hidden]{display:none!important}
 .btn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:52px;border-radius:12px;border:1.5px solid var(--line);background:var(--bg);font-size:16px;font-weight:700;padding:0 14px;text-decoration:none;color:var(--ink)}
@@ -100,6 +105,7 @@ body.pmini #toast{bottom:calc(96px + var(--safe-b))}
 .pin.s{background:#16a34a;border-color:#fff;color:#fff;width:36px;height:36px;font-size:14px}
 .pin.g{background:var(--danger);border-color:#fff;color:#fff;width:36px;height:36px;font-size:14px}
 .pin.named{border-color:var(--ink);color:var(--ink)}
+.pin.e{border-color:#7c3aed;color:#7c3aed;font-size:12px}
 .kmark{display:flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:50%;background:var(--warn);border:3px solid #fff;color:#fff;font-weight:800;font-size:12px;box-shadow:0 2px 6px rgba(0,0,0,.35)}
 .lf-ico{background:none;border:none}
 .pop{min-width:200px}
@@ -190,7 +196,7 @@ body.pmini #toast{bottom:calc(96px + var(--safe-b))}
   <div id="acct" class="acct" hidden></div>
   <div class="more">
     <div class="order" id="order" hidden>
-      <label>道順（▲▼で入れ替え。名前を押すとその点へ）</label>
+      <label>道順（≡ をつかんで上下に動かすと入れ替え。名前を押すとその点へ。あとから足した点は e1, e2…）</label>
       <ol id="ordList"></ol>
       <div class="row"><button class="chip" id="rev">逆向きにする（出発地と到着地を入れ替え）</button></div>
     </div>
@@ -740,9 +746,22 @@ function fpDecode(s) {
     return '|v' + via.length + 'h' + (h >>> 0).toString(36);
   }
   function legKey(a, b, mode, via) { return [a.lat.toFixed(6), a.lon.toFixed(6), b.lat.toFixed(6), b.lon.toFixed(6), mode === 'line' ? 'line' : 'road|' + profile() + (mode === 'local' ? '|local' : '') + viaSig(via)].join(','); }
+  // what a point is called: 出 / 着 / its number among the points that were there from the start /
+  // e1, e2 … for points added later (after a route was read from a file, or put in between two points). e numbers never change
+  function ptLab(i) {
+    var n = S.pts.length, p = S.pts[i];
+    if (i === 0) return '出'; if (i === n - 1 && n > 1) return '着';
+    if (p && p.e) return 'e' + p.e;
+    var k = 0; for (var j = 1; j <= i; j++) if (!S.pts[j].e) k++;
+    return String(k);
+  }
+  function ptTitle(i) { var n = S.pts.length, p = S.pts[i]; return i === 0 ? '出発地' : i === n - 1 ? '到着地' : p && p.e ? 'あとから足した点 e' + p.e : ptLab(i) + ' 番目の点'; }
+  function nextE() { var m = 0; S.pts.forEach(function (q) { if (q.e > m) m = q.e; }); return m + 1; }
+  function fromFile() { return S.pts.some(function (q) { return q.f; }); }
   function addPoint(lat, lon, name, at) {
     pushHist();
     var p = { lat: lat, lon: lon, name: name || '', mode: S.mode };
+    if (fromFile() || (at != null && at < S.pts.length)) p.e = nextE();
     if (at == null || at >= S.pts.length) S.pts.push(p); else S.pts.splice(at, 0, p);
     syncLegs(); rebuild(); save();
   }
@@ -758,6 +777,65 @@ function fpDecode(s) {
     syncLegs(); rebuild(); save();
     toast('道順を入れ替えました（「元に戻す」で戻せます）');
   }
+  // take one point out of the order and put it back at another place; the way each line is drawn stays with its place in the order
+  function movePts(from, to) {
+    var n = S.pts.length;
+    if (from === to || from < 0 || to < 0 || from >= n || to >= n) return;
+    pushHist();
+    var modes = S.pts.map(function (p) { return p.mode; });
+    var p = S.pts.splice(from, 1)[0]; S.pts.splice(to, 0, p);
+    S.pts.forEach(function (q, k) { q.mode = modes[k] || 'road'; delete q.via; });
+    syncLegs(); rebuild(); save();
+    toast('道順を変えました（「元に戻す」で戻せます）');
+  }
+  // the ≡ handle of a row: drag it up or down (mouse, finger or pen) and let go where the point should be
+  function wireOrderDrag() {
+    var list = $('ordList'), d = null;
+    function scroller() { for (var el = list.parentNode; el && el !== document.body; el = el.parentNode) { var cs = getComputedStyle(el); if (/(auto|scroll)/.test(cs.overflowY) && el.scrollHeight > el.clientHeight + 2) return el; } return null; }
+    function place(y) {
+      var sc = d.sc ? d.sc.scrollTop - d.st0 : 0, dy = y - d.y0 + sc, cy = d.r[d.from].top + d.r[d.from].height / 2 + dy, to = 0;
+      for (var k = 0; k < d.items.length; k++) if (k !== d.from && d.r[k].top + d.r[k].height / 2 < cy) to++;
+      d.to = to;
+      d.li.style.transform = 'translateY(' + dy + 'px)';
+      d.items.forEach(function (x, k) {
+        if (k === d.from) return;
+        var s = 0;
+        if (d.from < d.to && k > d.from && k <= d.to) s = -d.step;
+        if (d.to < d.from && k >= d.to && k < d.from) s = d.step;
+        x.style.transform = s ? 'translateY(' + s + 'px)' : '';
+      });
+    }
+    function end(ok) {
+      if (!d) return;
+      var from = d.from, to = d.to;
+      clearInterval(d.timer);
+      d.items.forEach(function (x) { x.style.transform = ''; });
+      d.li.classList.remove('drag'); list.classList.remove('dragging');
+      d = null; S.ordDragAt = Date.now();
+      if (ok && to !== from) movePts(from, to);
+    }
+    list.addEventListener('pointerdown', function (e) {
+      var h = e.target.closest && e.target.closest('.grab'); if (!h || d) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      e.preventDefault();
+      var items = Array.prototype.slice.call(list.children), li = h.closest('li'), r = items.map(function (x) { return x.getBoundingClientRect(); });
+      var sc = scroller();
+      d = { from: items.indexOf(li), to: items.indexOf(li), li: li, items: items, r: r, y0: e.clientY, y: e.clientY, step: r.length > 1 ? r[1].top - r[0].top : r[0].height + 6, sc: sc, st0: sc ? sc.scrollTop : 0 };
+      li.classList.add('drag'); list.classList.add('dragging');
+      try { h.setPointerCapture(e.pointerId); } catch (e2) {}
+      try { if (navigator.vibrate) navigator.vibrate(15); } catch (e3) {}
+      // near the top or bottom edge of a scrolling panel: keep scrolling so far rows can be reached
+      d.timer = setInterval(function () {
+        if (!d || !d.sc) return;
+        var b = d.sc.getBoundingClientRect(), v = d.y < b.top + 48 ? -10 : d.y > b.bottom - 48 ? 10 : 0;
+        if (v) { d.sc.scrollTop += v; place(d.y); }
+      }, 30);
+    });
+    list.addEventListener('pointermove', function (e) { if (!d) return; e.preventDefault(); d.y = e.clientY; place(e.clientY); });
+    list.addEventListener('pointerup', function () { end(true); });
+    list.addEventListener('pointercancel', function () { end(false); });
+    list.addEventListener('lostpointercapture', function () { end(true); });
+  }
   function reversePts() {
     if (S.pts.length < 2) return;
     pushHist();
@@ -770,11 +848,10 @@ function fpDecode(s) {
   function renderOrder() {
     var n = S.pts.length; $('order').hidden = n < 2; if (n < 2) { $('ordList').innerHTML = ''; return; }
     $('ordList').innerHTML = S.pts.map(function (p, i) {
-      var bd = i === 0 ? '<span class="bd s">出</span>' : i === n - 1 ? '<span class="bd g">着</span>' : '<span class="bd">' + i + '</span>';
-      var nm = p.name || (i === 0 ? '出発地' : i === n - 1 ? '到着地' : i + ' 番目の点');
+      var bd = '<span class="bd' + (i === 0 ? ' s' : i === n - 1 ? ' g' : p.e ? ' e' : '') + '">' + ptLab(i) + '</span>';
+      var nm = p.name || ptTitle(i);
       return '<li>' + bd + '<button class="nm" data-go="' + i + '">' + esc(nm) + '</button>' +
-        '<button class="mv" data-sw="' + i + ',' + (i - 1) + '" aria-label="ひとつ前へ"' + (i ? '' : ' disabled') + '>▲</button>' +
-        '<button class="mv" data-sw="' + i + ',' + (i + 1) + '" aria-label="ひとつ後ろへ"' + (i < n - 1 ? '' : ' disabled') + '>▼</button></li>';
+        '<button class="grab" data-grab="' + i + '" aria-label="つかんで上下に動かすと道順を入れ替え">≡</button></li>';
     }).join('');
   }
   // keep legs in step with points; reuse a computed line when its two ends and mode are unchanged
@@ -1232,9 +1309,10 @@ function fpDecode(s) {
 
   /* ---------- drawing ---------- */
   function pinIcon(i) {
-    var n = S.pts.length, p = S.pts[i], cls = 'pin', txt = String(i);
-    if (i === 0) { cls += ' s'; txt = '出'; }
-    else if (i === n - 1 && n > 1) { cls += ' g'; txt = '着'; }
+    var n = S.pts.length, p = S.pts[i], cls = 'pin', txt = ptLab(i);
+    if (i === 0) cls += ' s';
+    else if (i === n - 1 && n > 1) cls += ' g';
+    else if (p.e) cls += ' e';
     else if (p.name) cls += ' named';
     var sz = /\b[sg]\b/.test(cls) ? 36 : 30;
     return L.divIcon({ className: 'lf-ico', iconSize: [sz, sz], iconAnchor: [sz / 2, sz / 2], html: '<div class="' + cls + '">' + txt + '</div>' });
@@ -1280,15 +1358,15 @@ function fpDecode(s) {
     if (!S.legs[i]) return;
     var p = { lat: latlng.lat, lng: latlng.lng };
     pushHist();
-    S.pts.splice(i + 1, 0, { lat: p.lat, lon: p.lng, name: '', mode: S.pts[i + 1].mode || 'road' }); delete S.pts[i + 2].via;
+    S.pts.splice(i + 1, 0, { lat: p.lat, lon: p.lng, name: '', mode: S.pts[i + 1].mode || 'road', e: nextE() }); delete S.pts[i + 2].via;
     syncLegs(); rebuild(); save();
-    toast('点を足しました。ドラッグで動かせます');
+    toast('点 e' + S.pts[i + 1].e + ' を足しました。ドラッグで動かせます');
   }
 
   /* ---------- popups ---------- */
   function pointPopup(i) {
     var p = S.pts[i], n = S.pts.length;
-    var title = i === 0 ? '出発地' : (i === n - 1 ? '到着地' : (i + ' 番目の点'));
+    var title = ptTitle(i);
     var h = '<div class="pop" data-i="' + i + '"><h3>' + title + '</h3>' +
       (p.bn ? '<p>交差点番号 ' + esc(p.bn) + '</p>' : '') +
       '<input class="pname" type="text" maxlength="30" placeholder="名前（例：〇〇倉庫）。付けると案内で読み上げます" value="' + esc(p.name) + '">';
@@ -1511,7 +1589,7 @@ function fpDecode(s) {
     g(0, 'SEQEND'); g(8, 'ROUTE');
     var n = S.pts.length;
     S.pts.forEach(function (p, i) {
-      var q = P(p.lat, p.lon), lab = (i === 0 ? '出発地' : i === n - 1 ? '到着地' : i + '番目の点') + (p.name ? ' ' + p.name : '');
+      var q = P(p.lat, p.lon), lab = ptTitle(i) + (p.name ? ' ' + p.name : '');
       circle('PIN', q, 3 * k); text('PIN', [q[0] + 4 * k, q[1] + 4 * k], th, lab);
     });
     var cn = 0;
@@ -1856,6 +1934,7 @@ function fpDecode(s) {
       legs.push(lg); S.cache = S.cache || {}; S.cache[lg.key] = lg;
     });
     if (parsed.hints && parsed.hints.length) legs[0].man = parsed.hints.map(function (h) { return { lat: h.lat, lon: h.lon, deg: h.deg }; });   // turns saved by KMLナビ
+    pts.forEach(function (q) { q.f = 1; });
     S.pts = pts; S.legs = legs; S.ref = S.refN = null;
     $('rName').value = String(parsed.name || fname.replace(/\.kml$/i, '')).slice(0, 40);
     clearCands(); clearObst();
@@ -1937,6 +2016,7 @@ function fpDecode(s) {
       // start and goal on (almost) the first / last intersection: one pin with the place name
       if (from) { if (H([from.lat, from.lon], [pts[0].lat, pts[0].lon]) < 30) pts[0].name = from.name || pts[0].name; else pts.unshift({ lat: from.lat, lon: from.lon, name: from.name || '出発地', mode: 'road' }); }
       if (to) { var pl = pts[pts.length - 1]; if (H([to.lat, to.lon], [pl.lat, pl.lon]) < 30) pl.name = to.name || pl.name; else pts.push({ lat: to.lat, lon: to.lon, name: to.name || '目的地', mode: 'road' }); }
+      pts.forEach(function (q) { q.f = 1; });
       S.pts = pts; S.legs = legs;
       if (title && !$('rName').value.trim()) $('rName').value = title.slice(0, 40);
       clearCands(); clearObst();
@@ -2315,8 +2395,10 @@ function fpDecode(s) {
       if (b.hasAttribute('data-c')) pickCand(+b.getAttribute('data-c'));
       else if (b.hasAttribute('data-cx')) { clearCands(); clearObst(); $('candBox').hidden = true; }
     });
+    wireOrderDrag();
     $('ordList').addEventListener('click', function (e) {
       var b = e.target.closest && e.target.closest('button'); if (!b) return;
+      if (b.hasAttribute('data-grab')) { if (!S.ordDragAt || Date.now() - S.ordDragAt > 400) toast('≡ をつかんだまま上下に動かすと、道順を入れ替えられます'); return; }
       if (b.hasAttribute('data-sw')) { var s = b.getAttribute('data-sw').split(','); swapPts(+s[0], +s[1]); return; }
       var i = +b.getAttribute('data-go'), p = S.pts[i];
       if (p && S.map) { S.map.setView([p.lat, p.lon], Math.max(S.map.getZoom(), 15)); if (S.L.pins[i]) S.L.pins[i].openPopup(); }
@@ -2370,7 +2452,7 @@ function fpDecode(s) {
     window.addEventListener('hashchange', convInit);
     if (!load()) { rebuild(); if (S.map && navigator.geolocation) navigator.geolocation.getCurrentPosition(function (p) { if (!S.pts.length) S.map.setView([p.coords.latitude, p.coords.longitude], 15); }, function () {}, { timeout: 8000 }); }
   });
-  window.__RM = { S: S, addPoint: addPoint, kmlText: kmlText, undo: undo, delPoint: delPoint, movePoint: movePoint, insertOnLeg: insertOnLeg, fullLine: fullLine, analyse: analyse };
+  window.__RM = { S: S, addPoint: addPoint, movePts: movePts, ptLab: ptLab, kmlText: kmlText, undo: undo, delPoint: delPoint, movePoint: movePoint, insertOnLeg: insertOnLeg, fullLine: fullLine, analyse: analyse };
 })();
 
 </script>
