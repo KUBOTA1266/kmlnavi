@@ -733,7 +733,13 @@ function fpDecode(s) {
   }
 
   /* ---------- points & legs ---------- */
-  function legKey(a, b, mode) { return [a.lat.toFixed(6), a.lon.toFixed(6), b.lat.toFixed(6), b.lon.toFixed(6), mode === 'line' ? 'line' : 'road|' + profile() + (mode === 'local' ? '|local' : '')].join(','); }
+  function viaSig(via) {   // short fingerprint of the via points, part of the leg key
+    if (!via || !via.length) return '';
+    var h = 0, s = via.map(function (q) { return q[0].toFixed(5) + q[1].toFixed(5); }).join('');
+    for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+    return '|v' + via.length + 'h' + (h >>> 0).toString(36);
+  }
+  function legKey(a, b, mode, via) { return [a.lat.toFixed(6), a.lon.toFixed(6), b.lat.toFixed(6), b.lon.toFixed(6), mode === 'line' ? 'line' : 'road|' + profile() + (mode === 'local' ? '|local' : '') + viaSig(via)].join(','); }
   function addPoint(lat, lon, name, at) {
     pushHist();
     var p = { lat: lat, lon: lon, name: name || '', mode: S.mode };
@@ -741,13 +747,14 @@ function fpDecode(s) {
     syncLegs(); rebuild(); save();
   }
   function movePoint(i, lat, lon) { pushHist(); S.pts[i].lat = lat; S.pts[i].lon = lon; syncLegs(); rebuild(); save(); }
-  function delPoint(i) { pushHist(); S.pts.splice(i, 1); syncLegs(); rebuild(); save(); }
+  function delPoint(i) { pushHist(); S.pts.splice(i, 1); if (S.pts[i]) delete S.pts[i].via; syncLegs(); rebuild(); save(); }
   // swap two points in the route order; the way each line is drawn (道なり/下道/直線) stays with its place in the order
   function swapPts(i, j) {
     if (j < 0 || j >= S.pts.length || i === j) return;
     pushHist();
     var a = S.pts[i], b = S.pts[j], ma = a.mode, mb = b.mode;
     S.pts[i] = b; S.pts[j] = a; b.mode = ma; a.mode = mb;
+    S.pts.forEach(function (p) { delete p.via; });
     syncLegs(); rebuild(); save();
     toast('道順を入れ替えました（「元に戻す」で戻せます）');
   }
@@ -755,7 +762,7 @@ function fpDecode(s) {
     if (S.pts.length < 2) return;
     pushHist();
     var n = S.pts.length, modes = S.pts.map(function (p) { return p.mode; });
-    S.pts.reverse();
+    S.pts.reverse(); S.pts.forEach(function (p) { delete p.via; });
     S.pts.forEach(function (p, k) { p.mode = k ? modes[n - k] || 'road' : 'road'; });
     syncLegs(); rebuild(); save();
     toast('逆向きにしました（「元に戻す」で戻せます）');
@@ -777,10 +784,10 @@ function fpDecode(s) {
     S.legs.forEach(function (l) { if (l && l.key && l.state === 'ok' && (l.man || l.mode === 'line')) { old[l.key] = l; S.cache[l.key] = l; } });
     for (var k in S.cache) if (!old[k]) old[k] = S.cache[k];
     for (var i = 0; i < S.pts.length - 1; i++) {
-      var a = S.pts[i], b = S.pts[i + 1], mode = b.mode || 'road', key = legKey(a, b, mode);
+      var a = S.pts[i], b = S.pts[i + 1], mode = b.mode || 'road', key = legKey(a, b, mode, b.via);
       if (old[key]) legs.push(old[key]);
       else if (mode === 'line') legs.push({ mode: mode, key: key, ll: [[a.lat, a.lon], [b.lat, b.lon]], state: 'ok', man: [] });
-      else { legs.push({ mode: mode, key: key, ll: [[a.lat, a.lon], [b.lat, b.lon]], state: 'wait' }); need.push(key); }
+      else { legs.push({ mode: mode, key: key, ll: [[a.lat, a.lon], [b.lat, b.lon]], state: 'wait', via: b.via || null }); need.push(key); }
     }
     S.legs = legs;
     S.queue = S.queue.filter(function (k) { return legs.some(function (l) { return l.key === k; }); });
@@ -790,13 +797,14 @@ function fpDecode(s) {
   // ask the route server for lines between two points.
   // resolves { rs: [{ ll, man, narrow, warn, len, sec }], note }, rejects { why, status }
   // nAlt = how many extra candidate lines to ask for (HERE: up to 6; the free OSRM server gives a few at most)
-  function fetchRoutes(c, prof, local, nAlt) {
+  function fetchRoutes(c, prof, local, nAlt, via) {
+    via = via && via.length ? via : null; if (via) nAlt = 0;
     var ctl = typeof AbortController === 'function' ? new AbortController() : null, to = setTimeout(function () { if (ctl) ctl.abort(); }, 25000);
     var opt = { signal: ctl ? ctl.signal : undefined };
     function fin(v) { clearTimeout(to); return v; }
     function fail(why, status, code) { clearTimeout(to); throw { why: why || '', status: status || 0, code: code || '' }; }
     if (prof === 'osrm') {
-      var ou = OSRM + c[1] + ',' + c[0] + ';' + c[3] + ',' + c[2] + '?overview=full&geometries=geojson&steps=true' + (nAlt ? '&alternatives=' + Math.min(3, nAlt) : ''), note = '';
+      var ou = OSRM + c[1] + ',' + c[0] + ';' + (via ? via.map(function (q) { return q[1].toFixed(6) + ',' + q[0].toFixed(6); }).join(';') + ';' : '') + c[3] + ',' + c[2] + '?overview=full&geometries=geojson&steps=true' + (nAlt ? '&alternatives=' + Math.min(3, nAlt) : ''), note = '';
       return fetch(ou + (local ? '&exclude=motorway' : ''), opt).then(function (r) { if (r.ok || !local) return r.ok ? r.json() : null; note = 'この区間は下道だけで探せなかったので、高速を含めて引きました'; return fetch(ou, opt).then(function (r2) { return r2.ok ? r2.json() : null; }); }).then(function (j) {
         var rs = (j && j.code === 'Ok' && j.routes || []).map(function (rt) {
           var g = rt.geometry; if (!g || !g.coordinates || g.coordinates.length < 2) return null;
@@ -818,8 +826,8 @@ function fpDecode(s) {
     }
     var truck = /truck/.test(prof), d = rdims();
     var srv = prof.indexOf('srv-') === 0;
-    var base = srv ? 'api/here/route?origin=' + c[0] + ',' + c[1] + '&destination=' + c[2] + ',' + c[3] + (local ? '&hw=0' : '') + '&mode=' + (truck ? 'truck&alts=' + (nAlt || 0) + '&veh=' + S.veh + '&L=' + d.L + '&W=' + d.W + '&H=' + d.H + '&T=' + d.T : 'car')
-      : 'https://router.hereapi.com/v8/routes?origin=' + c[0] + ',' + c[1] + '&destination=' + c[2] + ',' + c[3] + '&return=polyline,actions,summary&apiKey=' + encodeURIComponent(hereKey()) + (truck && nAlt ? '&alternatives=' + nAlt : '');
+    var base = srv ? 'api/here/route?origin=' + c[0] + ',' + c[1] + '&destination=' + c[2] + ',' + c[3] + (via ? '&via=' + via.map(function (q) { return q[0].toFixed(6) + ',' + q[1].toFixed(6); }).join(';') : '') + (local ? '&hw=0' : '') + '&mode=' + (truck ? 'truck&alts=' + (nAlt || 0) + '&veh=' + S.veh + '&L=' + d.L + '&W=' + d.W + '&H=' + d.H + '&T=' + d.T : 'car')
+      : 'https://router.hereapi.com/v8/routes?origin=' + c[0] + ',' + c[1] + '&destination=' + c[2] + ',' + c[3] + '&return=polyline,actions,summary&apiKey=' + encodeURIComponent(hereKey()) + (truck && nAlt ? '&alternatives=' + nAlt : '') + (via ? via.map(function (q) { return '&via=' + q[0].toFixed(6) + ',' + q[1].toFixed(6) + '!passThrough=true'; }).join('') : '');
     if (srv) opt.headers = { 'x-kn-code': licCode() };
     if (!srv) base += truck ? '&transportMode=truck&vehicle[type]=' + (S.veh === 'trailer' ? 'tractor' : 'straightTruck') + (S.veh === 'trailer' ? '&vehicle[trailerCount]=1' : '') +
       (d.T > 0 ? '&vehicle[grossWeight]=' + Math.round(d.T * 1000) : '') + (d.H > 0 ? '&vehicle[height]=' + Math.round(d.H * 100) : '') + (d.W > 0 ? '&vehicle[width]=' + Math.round(d.W * 100) : '') + (d.L > 0 ? '&vehicle[length]=' + Math.round(d.L * 100) : '')
@@ -862,7 +870,7 @@ function fpDecode(s) {
       setTimeout(runQueue, 350);   // be gentle with the servers
     };
     var big = /truck/.test(prof) || (prof === 'osrm' && S.veh !== 'car');
-    fetchRoutes(c, prof, local, big ? 2 : 0).then(function (v) {
+    fetchRoutes(c, prof, local, big ? 2 : 0, leg.via).then(function (v) {
       var pk = pickRoute(v.rs), b = v.rs[pk.i];
       done(b.ll, '', b.warn || v.note, b.man, b.narrow, pk.info);
     }, function (e) {
@@ -1252,13 +1260,27 @@ function fpDecode(s) {
         S.L.pins.push(mk);
       });
     }
-    analyse(); stats(); renderOrder(); staleCheck();
+    drawRef(); analyse(); stats(); renderOrder(); staleCheck();
+  }
+  // the permit line from a bin / tks / dfz, shown as it is (orange dotted) so the pins can be matched to it by hand
+  function drawRef() {
+    if (!S.map) return;
+    if (S.L.ref) { S.map.removeLayer(S.L.ref); S.L.ref = null; }
+    if (!S.ref || S.ref.length < 2) return;
+    var g = L.layerGroup();
+    L.polyline(S.ref, { color: '#e8730c', weight: 7, opacity: 0.45, dashArray: '2 10', lineCap: 'round', interactive: false }).addTo(g);
+    (S.refN || []).forEach(function (n) {
+      L.circleMarker([n.lat, n.lon], { radius: 4, color: '#e8730c', weight: 2, fillColor: '#fff', fillOpacity: 1, bubblingMouseEvents: false })
+        .bindPopup('<div class="pop"><h3>許可の経路の交差点</h3><p>交差点番号 ' + esc(n.id) + (n.name ? '<br>' + esc(n.name) : '') + '</p></div>', { maxWidth: 240 }).addTo(g);
+    });
+    S.L.ref = g.addTo(S.map);
+    if (S.L.ref.bringToBack) S.L.ref.eachLayer(function (l) { if (l.bringToBack) l.bringToBack(); });
   }
   function insertOnLeg(i, latlng) {
     if (!S.legs[i]) return;
     var p = { lat: latlng.lat, lng: latlng.lng };
     pushHist();
-    S.pts.splice(i + 1, 0, { lat: p.lat, lon: p.lng, name: '', mode: S.pts[i + 1].mode || 'road' });
+    S.pts.splice(i + 1, 0, { lat: p.lat, lon: p.lng, name: '', mode: S.pts[i + 1].mode || 'road' }); delete S.pts[i + 2].via;
     syncLegs(); rebuild(); save();
     toast('点を足しました。ドラッグで動かせます');
   }
@@ -1729,14 +1751,11 @@ function fpDecode(s) {
   var BN = { tiles: {}, node: {}, adj: {} };
   function bnKey(m, n) { return m + ':' + n; }
   function bnTile(m) { var p = Math.floor(m / 10000), u = Math.floor(m / 100) % 100; return (p - p % 2) * 100 + (u - u % 2); }
-  // 2nd mesh code + metres east/north of its SW corner -> lat, lon. The 便覧 is drawn on the old 日本測地系 (Tokyo datum, Bessel),
-  // so the point is first placed on Bessel and then moved to today's 世界測地系 (JGD2011): about 350 m north and 300 m west
+  // 2nd mesh code + position in the mesh -> lat, lon. The 便覧 divides every 2nd mesh into 11514 (east) x 9239 (north) steps
+  // (the same at every latitude), on the old 日本測地系 (Tokyo datum); the point is then moved to today's 世界測地系 (JGD2011)
   function meshLL(m, x, y) {
     var p = Math.floor(m / 10000), u = Math.floor(m / 100) % 100, q = Math.floor(m / 10) % 10, v = m % 10;
-    var la0 = p / 1.5 + q * 5 / 60, lo0 = u + 100 + v * 7.5 / 60, phi = (la0 + 2.5 / 60) * Math.PI / 180;
-    var a = 6377397.155, f = 1 / 299.152813, e2 = f * (2 - f), w = 1 - e2 * Math.sin(phi) * Math.sin(phi);
-    var B = la0 + y / (a * (1 - e2) / Math.pow(w, 1.5)) * 180 / Math.PI, Lg = lo0 + x / (a / Math.sqrt(w) * Math.cos(phi)) * 180 / Math.PI;
-    return tky2jgd(B, Lg);
+    return tky2jgd(p / 1.5 + q * 5 / 60 + y / 9239 * 5 / 60, u + 100 + v * 7.5 / 60 + x / 11514 * 7.5 / 60);
   }
   function tky2jgd(B, Lg) { return [B - 0.00010695 * B + 0.000017464 * Lg + 0.0046017, Lg - 0.000046038 * B - 0.000083043 * Lg + 0.010040]; }   // 日本測地系 -> 世界測地系
   function bnLoad(tiles) {
@@ -1777,7 +1796,7 @@ function fpDecode(s) {
   function bnPath(ka, kb) {
     var A = BN.node[ka], B = BN.node[kb]; if (!A || !B) return null;
     if (BN.adj[ka] && BN.adj[ka][kb]) return [ka, kb];   // joined directly
-    var lim = Math.max(3 * bnDist(A, B), bnDist(A, B) + 3000), dist = {}, prev = {}, heap = [[0, ka]];
+    var lim = Math.max(1.5 * bnDist(A, B), bnDist(A, B) + 300), dist = {}, prev = {}, heap = [[0, ka]];   // a long way round means a missing road (e.g. an F point): no path, the road line finds it
     dist[ka] = 0;
     function push(x) { heap.push(x); var i = heap.length - 1; while (i) { var p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; var t = heap[p]; heap[p] = heap[i]; heap[i] = t; i = p; } }
     function pop() { var top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; var i = 0; for (;;) { var l = 2 * i + 1, r = l + 1, s = i; if (l < heap.length && heap[l][0] < heap[s][0]) s = l; if (r < heap.length && heap[r][0] < heap[s][0]) s = r; if (s === i) break; var t = heap[s]; heap[s] = heap[i]; heap[i] = t; i = s; } } return top; }
@@ -1827,33 +1846,37 @@ function fpDecode(s) {
     try { parsed = KN.parseKML(text); } catch (e) { toast(e.message || 'KMLを読み込めませんでした'); return; }
     function nameAt(q) { var best = '', bd = 40; (parsed.stops || []).forEach(function (s) { var d = H([s.lat, s.lon], [q.lat, q.lon]); if (d < bd) { bd = d; best = s.name; } }); return String(best || '').slice(0, 30); }
     pushHist();
-    var segs = parsed.segments, p0 = segs[0].pts[0], pts = [{ lat: p0.lat, lon: p0.lon, name: nameAt(p0), mode: 'line' }], legs = [];
+    var segs = parsed.segments, p0 = segs[0].pts[0], pts = [{ lat: p0.lat, lon: p0.lon, name: nameAt(p0), mode: 'road' }], legs = [];
     segs.forEach(function (sg) {
-      var a = pts[pts.length - 1], e = sg.pts[sg.pts.length - 1], b = { lat: e.lat, lon: e.lon, name: nameAt(e), mode: 'line' };
+      var a = pts[pts.length - 1], e = sg.pts[sg.pts.length - 1], b = { lat: e.lat, lon: e.lon, name: nameAt(e), mode: 'road' };
       pts.push(b);
-      legs.push({ mode: 'line', key: legKey(a, b, 'line'), ll: sg.pts.map(function (q) { return [q.lat, q.lon]; }), state: 'ok', man: [], narrow: [], warn: '' });
+      var ll = sg.pts.map(function (q) { return [q.lat, q.lon]; });
+      if (ll.length <= 2 && llDist(ll) > 150) return;   // a long straight line: drawn again along the road
+      var lg = { mode: 'road', key: legKey(a, b, 'road'), ll: ll, state: 'ok', man: [], narrow: [], warn: '' };
+      legs.push(lg); S.cache = S.cache || {}; S.cache[lg.key] = lg;
     });
     if (parsed.hints && parsed.hints.length) legs[0].man = parsed.hints.map(function (h) { return { lat: h.lat, lon: h.lon, deg: h.deg }; });   // turns saved by KMLナビ
-    S.pts = pts; S.legs = legs;
+    S.pts = pts; S.legs = legs; S.ref = S.refN = null;
     $('rName').value = String(parsed.name || fname.replace(/\.kml$/i, '')).slice(0, 40);
     clearCands(); clearObst();
     syncLegs(); rebuild(); save();
     if (S.map) S.map.fitBounds(L.latLngBounds(fullLine()), { padding: [30, 30] });
-    toast('KMLを読み込みました（線は元のまま）');
+    toast('KMLを読み込みました。点をドラッグすると、その前後は道なりに引き直します');
     convNext();
   }
   function short(a) { var p = String(a || '').split(' '); return p.length > 1 ? p.slice(1).join(' ') : (p[0] || ''); }
   function useTks(i) {
     var r = S.tksRoutes && S.tksRoutes[i]; if (!r) return;
     $('modal').hidden = true;
-    var codes = [];
-    r.segs.forEach(function (sg, k) { if (k === 0 || codes[codes.length - 1] !== sg.a) codes.push(sg.a); codes.push(sg.b); });
+    var codes = [], names = {};
+    r.segs.forEach(function (sg, k) { if (k === 0 || codes[codes.length - 1] !== sg.a) codes.push(sg.a); codes.push(sg.b); if (sg.an) names[sg.a] = sg.an; if (sg.bn) names[sg.b] = sg.bn; });
     // the start and goal in a permit are on the same old 日本測地系 as the 便覧
     var f0 = r.fromLL && tky2jgd(r.fromLL[0], r.fromLL[1]), t0 = r.toLL && tky2jgd(r.toLL[0], r.toLL[1]);
     var from = f0 ? { lat: f0[0], lon: f0[1], name: short(r.from).slice(0, 30) } : null, to = t0 ? { lat: t0[0], lon: t0[1], name: short(r.to).slice(0, 30) } : null;
-    buildRoute(codes, from, to, (S.tksName || '').replace(/\.[^.]+$/, '') + (S.tksRoutes.length > 1 ? '（経路' + r.no + '）' : ''));
+    buildRoute(codes, from, to, (S.tksName || '').replace(/\.[^.]+$/, '') + (S.tksRoutes.length > 1 ? '（経路' + r.no + '）' : ''), names);
   }
-  function buildRoute(ids, from, to, title) {
+  function buildRoute(ids, from, to, title, names) {
+    names = names || {};
     ids = ids.map(function (s) { return String(s).trim(); }).filter(Boolean);
     var tiles = {};
     ids.forEach(function (id) { if (/^\d{10}$/.test(id)) tiles[bnTile(+id.slice(0, 6))] = 1; });
@@ -1861,27 +1884,65 @@ function fpDecode(s) {
     bnLoad(Object.keys(tiles).map(Number)).then(function () {
       $('busy').hidden = !S.busy && !S.queue.length;
       var seq = [], skip = 0;
-      ids.forEach(function (id) { var nd = /^\d{10}$/.test(id) ? BN.node[bnKey(+id.slice(0, 6), +id.slice(6))] : null; if (nd) { if (seq[seq.length - 1] !== nd) seq.push(nd); } else skip++; });
+      ids.forEach(function (id) {
+        var nd = /^\d{10}$/.test(id) ? BN.node[bnKey(+id.slice(0, 6), +id.slice(6))] : null;
+        if (!nd) { skip++; return; }
+        var last = seq[seq.length - 1];
+        if (last && (last === nd || bnDist(last, nd) < 20)) return;   // one place, two numbers (a divided road has an intersection number on each side, a road crossing the edge of a mesh one in each mesh): one pin
+        seq.push(nd);
+      });
       if (seq.length < 2) { toast('ファイルの交差点が見つかりませんでした'); return; }
       pushHist();
-      var pts = seq.map(function (nd) { return { lat: nd.lat, lon: nd.lon, name: nd.name || '', mode: 'line', bn: bnId(nd) }; }), legs = [];
+      // the whole permit line through every 便覧 intersection (joined along the 便覧 roads where the file skips some)
+      var chain = [seq[0]];
       for (var i = 1; i < seq.length; i++) {
         var path = bnPath(bnKey(seq[i - 1].m, seq[i - 1].n), bnKey(seq[i].m, seq[i].n));
-        if (!path) { pts[i].mode = 'road'; continue; }   // not joined in the data (e.g. a point with no position in between): along the road
-        var ll = path.map(function (k) { return [BN.node[k].lat, BN.node[k].lon]; }), man = [];
-        for (var j = 1; j < ll.length - 1; j++) man.push({ lat: ll[j][0], lon: ll[j][1], deg: angleAt(ll, j) });
-        legs.push({ mode: 'line', key: legKey(pts[i - 1], pts[i], 'line'), ll: ll, state: 'ok', man: man, narrow: [], warn: '' });
+        (path ? path.slice(1).map(function (k) { return BN.node[k]; }) : [seq[i]]).forEach(function (nd) { if (bnDist(chain[chain.length - 1], nd) >= 20) chain.push(nd); });
       }
+      // a permit never comes back to where it was: a loop (back within 20 m, less than 1.5 km round) is a detour of the data, cut it out
+      for (var li = 2; li < chain.length; li++) {
+        var along = 0;
+        for (var lj = li - 1; lj >= 0 && along < 1500; lj--) {
+          along += bnDist(chain[lj], chain[lj + 1]);
+          if (li - lj >= 2 && bnDist(chain[lj], chain[li]) < 20) { chain.splice(lj + 1, li - lj); li = lj; break; }
+        }
+      }
+      S.ref = chain.map(function (nd) { return [nd.lat, nd.lon]; });
+      S.refN = chain.map(function (nd) { return { lat: nd.lat, lon: nd.lon, id: bnId(nd), name: String(names[bnId(nd)] || nd.name || '') }; });
+      // pins only where the permit line turns (direction measured 30 m or more before / after the intersection)
+      var cs = [0];
+      for (i = 1; i < chain.length; i++) cs.push(cs[i - 1] + bnDist(chain[i - 1], chain[i]));
+      function brgNd(p, q) { return KN.bearing({ lat: p.lat, lon: p.lon }, { lat: q.lat, lon: q.lon }); }
+      var turnIx = [0], named = Object.keys(names).length > 0;
+      if (named) {   // a permit (bin / tks): roughly, a pin only at the named intersections (where the road changes), joined along the road
+        for (i = 1; i < chain.length - 1; i++) {
+          if (!names[bnId(chain[i])]) continue;
+          if (cs[i] - cs[turnIx[turnIx.length - 1]] < 150) continue;
+          turnIx.push(i);
+        }
+      }
+      for (i = 1; i < chain.length - 1 && !named; i++) {   // a dfz has no names: a pin where the line turns
+        var j0 = i - 1, j1 = i + 1;
+        while (j0 > 0 && cs[i] - cs[j0] < 30) j0--;
+        while (j1 < chain.length - 1 && cs[j1] - cs[i] < 30) j1++;
+        var dg = Math.abs(((brgNd(chain[i], chain[j1]) - brgNd(chain[j0], chain[i]) + 540) % 360) - 180);
+        if (dg < 35) continue;
+        var lastT = turnIx[turnIx.length - 1];
+        if (lastT && cs[i] - cs[lastT] < 150) { if (dg > turnIx.deg) { turnIx[turnIx.length - 1] = i; turnIx.deg = dg; } continue; }
+        turnIx.push(i); turnIx.deg = dg;
+      }
+      if (turnIx[turnIx.length - 1] !== chain.length - 1) turnIx.push(chain.length - 1);
+      var pts = turnIx.map(function (ix) { var nd = chain[ix]; return { lat: nd.lat, lon: nd.lon, name: String(names[bnId(nd)] || nd.name || '').slice(0, 30), mode: 'road', bn: bnId(nd) }; }), legs = [];
       // start and goal written in a permit: joined to the first / last intersection along the road
-      if (from) pts.unshift({ lat: from.lat, lon: from.lon, name: from.name || '出発地', mode: 'road' });
-      if (to) pts.push({ lat: to.lat, lon: to.lon, name: to.name || '目的地', mode: 'road' });
-      if (from) pts[1].mode = 'road';
+      // start and goal on (almost) the first / last intersection: one pin with the place name
+      if (from) { if (H([from.lat, from.lon], [pts[0].lat, pts[0].lon]) < 30) pts[0].name = from.name || pts[0].name; else pts.unshift({ lat: from.lat, lon: from.lon, name: from.name || '出発地', mode: 'road' }); }
+      if (to) { var pl = pts[pts.length - 1]; if (H([to.lat, to.lon], [pl.lat, pl.lon]) < 30) pl.name = to.name || pl.name; else pts.push({ lat: to.lat, lon: to.lon, name: to.name || '目的地', mode: 'road' }); }
       S.pts = pts; S.legs = legs;
       if (title && !$('rName').value.trim()) $('rName').value = title.slice(0, 40);
       clearCands(); clearObst();
       syncLegs(); rebuild(); save();
       if (S.map) S.map.fitBounds(L.latLngBounds(pts.map(function (p) { return [p.lat, p.lon]; })), { padding: [30, 30] });
-      toast('読み込みました（交差点 ' + seq.length + '個' + (skip ? '・位置の分からない点 ' + skip + '個は飛ばしました' : '') + '）');
+      toast('読み込みました。オレンジの点線が許可の経路、点は' + (named ? '名前のある交差点' : '曲がり角') + 'です（' + pts.length + 'か所）。線が点線からずれていたら、点をドラッグして合わせてください' + (skip ? '（位置の分からない点 ' + skip + '個は飛ばしました）' : ''));
       convNext();
     }, function (e) { $('busy').hidden = !S.busy && !S.queue.length; bnFail(e); });
   }
@@ -1973,13 +2034,13 @@ function fpDecode(s) {
 
   /* ---------- draft ---------- */
   function save() {
-    try { localStorage.setItem(DRAFT, JSON.stringify({ v: 1, name: $('rName').value, pts: S.pts, legs: S.legs.filter(function (l) { return l.state === 'ok'; }).map(function (l) { return { mode: l.mode, key: l.key, ll: l.ll, state: 'ok', man: l.man, warn: l.warn, narrow: l.narrow }; }) })); } catch (e) {}
+    try { localStorage.setItem(DRAFT, JSON.stringify({ v: 1, name: $('rName').value, ref: S.ref || null, refN: S.refN || null, pts: S.pts, legs: S.legs.filter(function (l) { return l.state === 'ok'; }).map(function (l) { return { mode: l.mode, key: l.key, ll: l.ll, state: 'ok', man: l.man, warn: l.warn, narrow: l.narrow }; }) })); } catch (e) {}
   }
   function load() {
     var d = null;
     try { d = JSON.parse(localStorage.getItem(DRAFT) || 'null'); } catch (e) { d = null; }
     if (!d || d.v !== 1 || !d.pts || !d.pts.length) return false;
-    S.pts = d.pts; S.legs = d.legs || []; $('rName').value = d.name || '';
+    S.pts = d.pts; S.legs = d.legs || []; $('rName').value = d.name || ''; S.ref = d.ref || null; S.refN = d.refN || null;
     syncLegs(); rebuild();
     if (S.map) { var ll = fullLine(); if (ll.length > 1) S.map.fitBounds(ll, { padding: [40, 40] }); else S.map.setView(ll[0] || [S.pts[0].lat, S.pts[0].lon], 15); }
     toast('作りかけのルートを開きました');
@@ -2272,7 +2333,7 @@ function fpDecode(s) {
         putDims({ L: +$('dL').value || 0, W: +$('dW').value || 0, H: +$('dH').value || 0, T: +$('dT').value || 0 });
       });
     });
-    $('clear').addEventListener('click', function () { if (!S.pts.length) return; pushHist(); S.pts = []; S.legs = []; rebuild(); save(); toast('全部消しました（「元に戻す」で戻せます）'); });
+    $('clear').addEventListener('click', function () { if (!S.pts.length && !S.ref) return; pushHist(); S.pts = []; S.legs = []; S.ref = S.refN = null; rebuild(); save(); toast('全部消しました（「元に戻す」で戻せます）'); });
     $('save').addEventListener('click', function () { if (S.srv && !S.pro) { openPay('kml'); return; } download(); });
     $('dfzSave').addEventListener('click', function () { writeDfz(); });
     $('binOpen').addEventListener('click', function () { if (needPro()) $('dfzFile').click(); });
