@@ -4,7 +4,7 @@
 // Environment variables (Cloudflare Pages > Settings > Variables and Secrets):
 //   STRIPE_SECRET_KEY  Stripe secret key (sk_live_... / rk_live_...)
 //   STRIPE_PRICE_NAVI  Stripe price id of 「KMLナビ プロ」 (price_...)
-//   BINRAN_KEY         secret (base64, 32 bytes): unlocks the 道路情報便覧 data in /bn.dat (dfz の読み書き, プロ＋)
+//   BINRAN_KEY         secret (base64, 32 bytes): unlocks the 道路情報便覧 data in /bn.dat (dfz・許可証, プロ版)
 //   STRIPE_PRICE_PLUS  optional, Stripe price id of 「KMLナビ プロ＋」 (候補5本・高さ重さチェック). Not set = プロ＋ is not sold
 //   HERE_API_KEY       HERE API key
 //   LICENSE_SECRET     any long random text (signs the purchase codes)
@@ -205,12 +205,12 @@ async function api(request, env, url) {
       const r = await fetch(h);
       return new Response(r.body, { status: r.status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
     }
-    // 道路情報便覧 (intersection numbers and positions) for one area of 2x2 first meshes, プロ＋ only. The files are kept encrypted
+    // 道路情報便覧 (intersection numbers and positions) for one area of 2x2 first meshes, プロ版 only. The files are kept encrypted
     if (p.startsWith('/api/bn/')) {
       const t = p.slice(8);
       if (!/^\d{4}$/.test(t)) return json({ error: 'bad_tile' }, 400);
       const who = await whoPaid(env, request);
-      if (!who || !who.plus) return json({ error: 'plus_required' }, 402);
+      if (!who) return json({ error: 'pro_required' }, 402);
       if (!env.BINRAN_KEY) return json({ error: 'not_ready' }, 503);
       const buf = await bnTile(env, origin, +t);
       if (!buf) return new Response(null, { status: 204 });   // no roads there (sea)

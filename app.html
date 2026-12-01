@@ -72,6 +72,18 @@ select{width:100%;min-height:48px;border-radius:10px;border:1.5px solid var(--li
 #wakeNote{font-size:12.5px;color:#8a1d12;margin-top:6px}
 .fab{position:absolute;right:12px;z-index:1001;min-height:46px;padding:0 14px;border-radius:23px;border:none;background:#fff;box-shadow:0 3px 12px rgba(0,0,0,.25);font-weight:700;font-size:15px}
 #layerBtn{top:calc(12px + var(--safe-t))}
+#rTop{position:absolute;left:8px;right:8px;top:calc(8px + var(--safe-t));z-index:1002;display:flex;align-items:center;gap:8px;background:rgba(255,255,255,.96);border-radius:14px;box-shadow:0 3px 12px rgba(0,0,0,.2);padding:6px 12px 6px 6px}
+#rBack{flex:none;width:42px;height:42px;border:none;border-radius:10px;background:var(--soft);font-size:24px;font-weight:700;color:var(--ink)}
+#rTop .rt{min-width:0;flex:1}
+#rTop b{display:block;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#rTop small{display:block;font-size:12.5px;color:var(--sub)}
+.fab.go{right:14px;bottom:calc(18px + var(--safe-b));min-height:62px;padding:0 28px;border-radius:31px;background:var(--sign);color:#fff;font-size:19px}
+#turnsBtn2{left:12px;right:auto;bottom:calc(24px + var(--safe-b));min-height:42px;font-size:13.5px}
+body.routeview #layerBtn{top:calc(72px + var(--safe-t))}
+body.routeview #attrBox{top:calc(66px + var(--safe-t))}
+.convh{font-size:15px;margin:18px 0 8px}
+.convgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.convgrid .btn{text-decoration:none;color:inherit;font-size:16px;min-height:50px}
 body.navon #layerBtn{display:none}
 #recenter{bottom:calc(var(--barh,150px) + 12px);background:var(--sign);color:#fff}
 #toast{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(50% );z-index:1100;background:rgba(17,19,24,.92);color:#fff;padding:12px 16px;border-radius:12px;font-size:15px;max-width:88vw;text-align:center;line-height:1.5}
@@ -152,7 +164,15 @@ input[type=text]{width:100%;min-height:48px;border-radius:10px;border:1.5px soli
   <div class="stack">
     <button id="openBtn" class="btn primary">KMLファイルを開く</button>
     <button id="lastBtn" class="btn" hidden>前回のルート：<span id="lastName"></span></button>
-    <a class="btn" href="create.html" style="text-decoration:none;color:inherit">地図でルートを作る（試作）</a>
+    <a class="btn" href="create.html" style="text-decoration:none;color:inherit">地図でルートを作る</a>
+    <button id="demoStart" class="btn" hidden>デモ走行で試す：<span id="demoName"></span></button>
+  </div>
+  <h3 class="convh">ファイルの変換 <span class="free">プロ版</span></h3>
+  <div class="convgrid">
+    <a class="btn" href="create.html#conv=tks">tks → KML</a>
+    <a class="btn" href="create.html#conv=bin">bin → KML</a>
+    <a class="btn" href="create.html#conv=dfz">dfz → KML</a>
+    <a class="btn" href="create.html#conv=kml">KML → dfz</a>
   </div>
   <div class="notes">
     <p>ルートメーカーなどで書き出した、線の入ったKMLを使います。</p>
@@ -164,6 +184,9 @@ input[type=text]{width:100%;min-height:48px;border-radius:10px;border:1.5px soli
   <a class="btn link" href="./">使い方・KMLナビについて</a>
 </section>
 
+<div id="rTop" hidden><button id="rBack" aria-label="戻る">‹</button><div class="rt"><b id="rTopName"></b><small id="rTopMeta"></small></div></div>
+<button id="goBtn" class="fab go" hidden>ナビを始める</button>
+<button id="turnsBtn2" class="fab" hidden>曲がり角の設定</button>
 <section id="routeSheet" class="sheet" hidden>
   <h2 id="rName"></h2>
   <p class="lead" id="rMeta"></p>
@@ -895,17 +918,24 @@ input[type=text]{width:100%;min-height:48px;border-radius:10px;border:1.5px soli
   }
 
   /* ---------- screens ---------- */
+  function routeView(on) { document.body.classList.toggle('routeview', on); show('rTop', on); show('goBtn', on); show('turnsBtn2', on); }
   function startScreen() {
-    S.mode = 'idle'; document.body.classList.remove('navon');
+    S.mode = 'idle'; document.body.classList.remove('navon'); routeView(false);
     show('start', true); show('routeSheet', false); show('nav', false); show('bar', false); show('recenter', false);
     var last = stored();
     show('lastBtn', !!last);
     if (last) $('lastName').textContent = last.name || '前回のルート';
+    show('demoStart', !!(S.route || last));
+    $('demoName').textContent = S.route ? S.route.name : (last && last.name) || '前回のルート';
   }
   function routeScreen() {
     S.mode = 'route'; document.body.classList.remove('navon');
     var r = S.route;
-    show('start', false); show('routeSheet', true); show('nav', false); show('bar', false); show('recenter', false);
+    show('start', false); show('routeSheet', false); show('nav', false); show('bar', false); show('recenter', false);
+    routeView(true);
+    $('rTopName').textContent = r.name;
+    $('rTopMeta').textContent = fmt(r.total) + '・曲がり角 ' + S.turns.length + 'か所';
+    if (S.map && S.L.line) setTimeout(function () { S.map.invalidateSize(); S.map.fitBounds(S.L.line.getBounds(), { paddingTopLeft: [30, 80], paddingBottomRight: [30, 100] }); }, 0);
     $('rName').textContent = r.name;
     $('rMeta').textContent = fmt(r.total) + '・地点 ' + (r.segs.length + 1) + 'か所・曲がり角 ' + S.turns.length + 'か所';
     var nm = Object.keys(S.memo || {}).length;
@@ -1080,6 +1110,7 @@ input[type=text]{width:100%;min-height:48px;border-radius:10px;border:1.5px soli
 
   /* ---------- turn list & editor ---------- */
   function openTurns() {
+    routeView(false);
     show('routeSheet', false); show('editSheet', false); show('turnsSheet', true);
     osmState();
     var h = '';
@@ -1169,6 +1200,7 @@ input[type=text]{width:100%;min-height:48px;border-radius:10px;border:1.5px soli
     S.guide = new KN.Guide(S.route, S.turns); S.guide.lane = laneSay; S.guide.note = noteSay; S.guide.where = whereSay; S.guide.reset(S.startS);
     document.body.classList.add('navon');
     S.mode = kind; S.follow = true; S.arrived = false; S.lastFix = null; S.lastAlarm = 0; S.lastOffSay = 0;
+    routeView(false);
     show('routeSheet', false); show('nav', true); show('bar', true); show('demoCtl', kind === 'demo'); show('recenter', false);
     setPanel({ wait: true });
     speak(kind === 'demo' ? 'デモ走行を開始します' : '案内を開始します');
@@ -1467,6 +1499,10 @@ input[type=text]{width:100%;min-height:48px;border-radius:10px;border:1.5px soli
     $('lastBtn').addEventListener('click', function () { var l = stored(); if (l) openText(l.text, l.name); });
     $('gpsBtn').addEventListener('click', function () { startNav('gps'); });
     $('demoBtn').addEventListener('click', function () { startNav('demo'); });
+    $('goBtn').addEventListener('click', function () { startNav('gps'); });
+    $('rBack').addEventListener('click', startScreen);
+    $('turnsBtn2').addEventListener('click', openTurns);
+    $('demoStart').addEventListener('click', function () { if (!S.route) { var l = stored(); if (l) openText(l.text, l.name); } if (S.route) startNav('demo'); });
     $('endBtn').addEventListener('click', stopNav);
     $('muteBtn').addEventListener('click', function () {
       S.voice = !S.voice; this.setAttribute('aria-pressed', String(!S.voice));
