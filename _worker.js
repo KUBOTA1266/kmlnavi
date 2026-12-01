@@ -4,6 +4,7 @@
 // Environment variables (Cloudflare Pages > Settings > Variables and Secrets):
 //   STRIPE_SECRET_KEY  Stripe secret key (sk_live_... / rk_live_...)
 //   STRIPE_PRICE_NAVI  Stripe price id of 「KMLナビ プロ」 (price_...)
+//   BINRAN_KEY         secret (base64, 32 bytes): unlocks the 道路情報便覧 data in /bn.dat (dfz の読み書き, プロ＋)
 //   STRIPE_PRICE_PLUS  optional, Stripe price id of 「KMLナビ プロ＋」 (候補5本・高さ重さチェック). Not set = プロ＋ is not sold
 //   HERE_API_KEY       HERE API key
 //   LICENSE_SECRET     any long random text (signs the purchase codes)
@@ -15,7 +16,22 @@
 
 const STRIPE = 'https://api.stripe.com/v1/';
 const OK_STATUS = ['active', 'trialing', 'past_due'];
-const cache = new Map();   // per-isolate memo: price, subscription checks
+const cache = new Map();
+let bnKey = null, bnAll = null;   // 道路情報便覧: key and the whole /bn.dat, read once per isolate
+// /bn.dat = [count][tile, offset, length]... then each tile encrypted on its own (12-byte IV + AES-GCM)
+async function bnTile(env, origin, t) {
+  if (!bnAll) {
+    const r = await env.ASSETS.fetch(new Request(origin + '/bn.dat'));
+    if (!r.ok || /html/.test(r.headers.get('content-type') || '')) return null;
+    bnAll = new Uint8Array(await r.arrayBuffer());
+  }
+  const dv = new DataView(bnAll.buffer, bnAll.byteOffset, bnAll.byteLength), n = dv.getUint32(0, true);
+  for (let i = 0; i < n; i++) {
+    const o = 4 + i * 12;
+    if (dv.getUint32(o, true) === t) { const s = dv.getUint32(o + 4, true); return bnAll.subarray(s, s + dv.getUint32(o + 8, true)); }
+  }
+  return null;
+}   // per-isolate memo: price, subscription checks
 
 function json(obj, status = 200, extra = {}) {
   return new Response(JSON.stringify(obj), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...extra } });
@@ -189,6 +205,21 @@ async function api(request, env, url) {
       const r = await fetch(h);
       return new Response(r.body, { status: r.status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
     }
+    // 道路情報便覧 (intersection numbers and positions) for one area of 2x2 first meshes, プロ＋ only. The files are kept encrypted
+    if (p.startsWith('/api/bn/')) {
+      const t = p.slice(8);
+      if (!/^\d{4}$/.test(t)) return json({ error: 'bad_tile' }, 400);
+      const who = await whoPaid(env, request);
+      if (!who || !who.plus) return json({ error: 'plus_required' }, 402);
+      if (!env.BINRAN_KEY) return json({ error: 'not_ready' }, 503);
+      const buf = await bnTile(env, origin, +t);
+      if (!buf) return new Response(null, { status: 204 });   // no roads there (sea)
+      try {
+        if (!bnKey) bnKey = await crypto.subtle.importKey('raw', Uint8Array.from(atob(env.BINRAN_KEY.trim()), (c) => c.charCodeAt(0)), 'AES-GCM', false, ['decrypt']);
+        const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: buf.slice(0, 12) }, bnKey, buf.slice(12));
+        return new Response(plain, { headers: { 'content-type': 'application/octet-stream', 'cache-control': 'private, max-age=86400' } });
+      } catch (e) { return new Response(null, { status: 204 }); }
+    }
     if (p === '/api/here/discover') {
       const q = url.searchParams, at = ll(q.get('at')), text = String(q.get('q') || '').slice(0, 80);
       if (!at || !text) return json({ title: 'bad request' }, 400);
@@ -206,6 +237,7 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname.startsWith('/api/')) return api(request, env, url);
+    if (url.pathname === '/bn.dat' || url.pathname.startsWith('/bn/')) return new Response('Not found', { status: 404 });   // only through /api/bn/
     return env.ASSETS.fetch(request);
   }
 };
