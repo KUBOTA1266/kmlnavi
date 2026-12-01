@@ -59,6 +59,12 @@ button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:tra
 #rName{width:100%;min-height:46px;border:1.5px solid var(--line);border-radius:10px;padding:0 12px;font-size:16px;margin-bottom:10px}
 .more{display:none}
 #panel.open .more{display:block}
+#panel.mini{padding-bottom:calc(6px + var(--safe-b));overflow:hidden;cursor:pointer}
+#panel.mini > :not(.grip):not(.stats){display:none!important}
+#panel.mini .stats{margin-bottom:0}
+#panel.mini .stat{padding:5px 10px}
+#panel.mini .stat b{font-size:17px}
+body.pmini #toast{bottom:calc(96px + var(--safe-b))}
 .note{font-size:12.5px;color:var(--sub);line-height:1.55;margin:10px 0 0}
 .dims label,.hk label{display:block;font-size:13px;color:var(--sub);margin:4px 0 6px}
 .dgrid.two{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -114,6 +120,9 @@ button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:tra
   #top{left:12px;right:auto;width:calc(var(--side) - 24px);top:12px}
   #panel{top:0;bottom:0;left:0;right:auto;width:var(--side);max-height:none;border-radius:0;padding:84px 16px 16px;box-shadow:4px 0 18px rgba(0,0,0,.14)}
   .grip{display:none}
+  #panel.mini > :not(.grip):not(.stats){display:revert!important}
+  #panel.mini .more{display:block!important}
+  body.pmini #toast{bottom:24px}
   .more{display:block}
   #toast{bottom:24px;left:calc(var(--side) + (100% - var(--side)) / 2)}
   #results{max-height:calc(100dvh - 90px);overflow:auto}
@@ -134,7 +143,7 @@ button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:tra
 <div id="busy" hidden>道を計算中…</div>
 
 <section id="panel" aria-label="ルート作成">
-  <button class="grip" id="grip" aria-label="パネルを広げる・たたむ"><span></span></button>
+  <button class="grip" id="grip" aria-label="パネルを広げる・たたむ（下へなぞるとしまう）"><span></span></button>
   <div class="stats">
     <div class="stat"><small>距離</small><b id="stDist">0 km</b></div>
     <div class="stat"><small>点</small><b id="stPts">0</b></div>
@@ -1351,7 +1360,20 @@ function fpDecode(s) {
     $('modal').addEventListener('click', modalClick);
     $('acct').addEventListener('click', modalClick);
     $('goNav').addEventListener('click', goNav);
+    // phones: touching the map puts the panel away (only the numbers stay); a tap on it brings it back; swipe the handle down/up
+    var wide = window.matchMedia ? window.matchMedia('(min-width: 900px)') : { matches: false };
+    function mini(on) { if (wide.matches) on = false; $('panel').classList.toggle('mini', on); if (on) $('panel').classList.remove('open'); document.body.classList.toggle('pmini', on); }
+    function onMapTouch(e) { if (e.target.closest && e.target.closest('.leaflet-popup, .leaflet-control')) return; mini(true); }
+    $('map').addEventListener('touchstart', onMapTouch, { passive: true });
+    $('map').addEventListener('mousedown', onMapTouch);
+    $('panel').addEventListener('click', function (e) { if ($('panel').classList.contains('mini')) { e.stopPropagation(); e.preventDefault(); mini(false); } }, true);
     $('grip').addEventListener('click', function () { $('panel').classList.toggle('open'); });
+    var gy = null;
+    $('grip').addEventListener('touchstart', function (e) { gy = e.touches[0].clientY; }, { passive: true });
+    $('grip').addEventListener('touchend', function (e) {
+      if (gy == null) return; var dy = e.changedTouches[0].clientY - gy; gy = null;
+      if (dy > 40) { e.preventDefault(); mini(true); } else if (dy < -40) { e.preventDefault(); mini(false); $('panel').classList.add('open'); }
+    });
     $('rName').addEventListener('change', function () { save(); });
     $('sForm').addEventListener('submit', function (e) { e.preventDefault(); var q = $('q').value.trim(); if (q) search(q); });
     $('q').addEventListener('input', function () { if (!this.value) $('results').hidden = true; });
