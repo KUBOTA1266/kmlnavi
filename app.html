@@ -139,6 +139,18 @@ input[type=text]{width:100%;min-height:48px;border-radius:10px;border:1.5px soli
 .row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .btn:disabled{opacity:.4}
 @media (max-width:350px){.editgrid{grid-template-columns:1fr}}
+/* PC・横幅の広い画面：メニューと案内を左側のカードにして、地図を画面いっぱいに見せる */
+@media (min-width:900px){
+.sheet{left:16px;right:auto;bottom:16px;width:440px;border-radius:18px;padding-bottom:16px;max-height:calc(100dvh - 32px);box-shadow:0 8px 28px rgba(0,0,0,.22)}
+#editSheet{max-height:calc(100dvh - 32px)}
+.nav{left:16px;right:auto;top:16px;width:460px;border-radius:16px;padding-top:12px}
+.bar{left:16px;right:auto;bottom:16px;width:460px;border-radius:16px;padding-bottom:10px;box-shadow:0 8px 28px rgba(0,0,0,.22)}
+#rTop{right:auto;width:520px}
+#attrBox,body.navon #attrBox,body.routeview #attrBox{top:auto;bottom:0;left:auto;right:0}
+body.routeview #layerBtn{top:calc(12px + var(--safe-t))}
+body.navon .leaflet-top,body.navon .leaflet-top.leaflet-left{top:calc(var(--navh,140px) + 16px)}
+#maperr{left:auto;width:420px}
+}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -1217,6 +1229,7 @@ input[type=text]{width:100%;min-height:48px;border-radius:10px;border:1.5px soli
     document.body.classList.add('navon');
     S.mode = kind; S.follow = true; S.arrived = false; S.lastFix = null; S.lastAlarm = 0; S.lastOffSay = 0;
     routeView(false);
+    show('start', false); show('turnsSheet', false); show('editSheet', false);
     show('routeSheet', false); show('nav', true); show('bar', true); show('demoCtl', kind === 'demo'); show('recenter', false);
     setPanel({ wait: true });
     speak(kind === 'demo' ? 'デモ走行を開始します' : '案内を開始します');
