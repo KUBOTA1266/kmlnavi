@@ -13,6 +13,8 @@
 //   FREE_DAILY         optional, HERE calls per day for free users (default 300)
 //   OWNER_CODE         optional (secret), the owner's own code: always Pro, no payment (same idea as rigvant.com)
 // Optional KV binding KN_KV: counts free HERE calls per day.
+// Optional D1 binding KN_DB: positions of the devices that use OWNER_CODE and share their location while navigating
+//   (POST /api/pos from app.html, GET /api/fleet for fleet.html; both only with OWNER_CODE). Tables are made on first use.
 
 const STRIPE = 'https://api.stripe.com/v1/';
 const OK_STATUS = ['active', 'trialing', 'past_due'];
@@ -154,6 +156,7 @@ async function api(request, env, url) {
       const v = await subInfo(env, subId, true);
       return json({ code: await makeCode(env, subId), ...v, customer: undefined, item: undefined });
     }
+    if (p === '/api/pos' || p === '/api/fleet') return fleet(request, env, url);
     if (p === '/api/me' && isOwner(env, request.headers.get('x-kn-code'))) return json({ paid: true, plus: true, status: 'owner', owner: true });
     if (p === '/api/me') {
       const subId = await readCode(env, request.headers.get('x-kn-code'));
@@ -243,3 +246,52 @@ export default {
     return env.ASSETS.fetch(request);
   }
 };
+
+// ---------- fleet: where the owner's devices are (only with OWNER_CODE; D1 binding KN_DB) ----------
+let fleetReady = false;
+async function fleetInit(db) {
+  if (fleetReady) return;
+  await db.batch([
+    db.prepare('CREATE TABLE IF NOT EXISTS pos (id TEXT PRIMARY KEY, name TEXT, lat REAL, lon REAL, spd REAL, hd REAL, acc REAL, route TEXT, off INTEGER, remain REAL, nav INTEGER, t INTEGER)'),
+    db.prepare('CREATE TABLE IF NOT EXISTS trail (id TEXT, lat REAL, lon REAL, off INTEGER, t INTEGER)'),
+    db.prepare('CREATE INDEX IF NOT EXISTS trail_id_t ON trail (id, t)')
+  ]);
+  fleetReady = true;
+}
+async function fleet(request, env, url) {
+  if (!isOwner(env, request.headers.get('x-kn-code'))) return json({ error: 'owner_only' }, 403);
+  const db = env.KN_DB;
+  if (!db) return json({ error: 'no_db' }, 503);
+  await fleetInit(db);
+  const now = Date.now();
+  if (url.pathname === '/api/pos') {
+    if (request.method !== 'POST') return json({ error: 'post_only' }, 405);
+    let b = {};
+    try { b = await request.json(); } catch (e) { return json({ error: 'bad_json' }, 400); }
+    const id = String(b.id || '');
+    if (!/^[A-Za-z0-9_-]{8,40}$/.test(id)) return json({ error: 'bad_id' }, 400);
+    if (b.stop) { await db.prepare('UPDATE pos SET nav = 0, t = ? WHERE id = ?').bind(now, id).run(); return json({ ok: true }); }
+    const num = (v, lo, hi) => { v = Number(v); return isFinite(v) && v >= lo && v <= hi ? v : null; };
+    const lat = num(b.lat, -90, 90), lon = num(b.lon, -180, 180);
+    if (lat == null || lon == null) return json({ error: 'bad_pos' }, 400);
+    const name = String(b.name || '').slice(0, 30), route = String(b.route || '').slice(0, 60), off = b.off ? 1 : 0;
+    await db.batch([
+      db.prepare('INSERT INTO pos (id, name, lat, lon, spd, hd, acc, route, off, remain, nav, t) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?) ' +
+        'ON CONFLICT(id) DO UPDATE SET name = excluded.name, lat = excluded.lat, lon = excluded.lon, spd = excluded.spd, hd = excluded.hd, acc = excluded.acc, route = excluded.route, off = excluded.off, remain = excluded.remain, nav = 1, t = excluded.t')
+        .bind(id, name, lat, lon, num(b.spd, 0, 100), num(b.hd, 0, 360), num(b.acc, 0, 10000), route, off, num(b.remain, 0, 1e7), now),
+      db.prepare('INSERT INTO trail (id, lat, lon, off, t) VALUES (?, ?, ?, ?, ?)').bind(id, lat, lon, off, now)
+    ]);
+    if (Math.random() < 0.01) await db.batch([   // keep 2 days
+      db.prepare('DELETE FROM trail WHERE t < ?').bind(now - 2 * 86400e3),
+      db.prepare('DELETE FROM pos WHERE t < ?').bind(now - 2 * 86400e3)
+    ]);
+    return json({ ok: true });
+  }
+  const tid = url.searchParams.get('trail');
+  if (tid) {
+    const r = await db.prepare('SELECT lat, lon, off, t FROM trail WHERE id = ? AND t > ? ORDER BY t').bind(tid, now - 12 * 3600e3).all();
+    return json({ now, trail: r.results || [] });
+  }
+  const r = await db.prepare('SELECT * FROM pos WHERE t > ? ORDER BY t DESC').bind(now - 24 * 3600e3).all();
+  return json({ now, cars: r.results || [] });
+}

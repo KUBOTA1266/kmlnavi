@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#0b4aa2">
+<title>KMLナビ 位置の管理画面</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{--sign:#0b4aa2;--ink:#111318;--sub:#4b5260;--line:#d9dde3;--ok:#1b7a3a;--ng:#c4161c;--old:#8f97a3;--safe-t:env(safe-area-inset-top,0px);--safe-b:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP","Yu Gothic",Meiryo,sans-serif;color:var(--ink);background:#e9ecef}
+#map{position:fixed;inset:0}
+header{position:fixed;left:0;right:0;top:0;z-index:1000;background:var(--sign);color:#fff;padding:calc(8px + var(--safe-t)) 14px 8px;display:flex;align-items:center;gap:10px}
+header b{font-size:17px}
+header small{margin-left:auto;font-size:12.5px;opacity:.9;white-space:nowrap}
+#list{position:fixed;left:0;right:0;bottom:0;z-index:1000;background:#fff;border-radius:16px 16px 0 0;box-shadow:0 -6px 20px rgba(0,0,0,.18);max-height:42dvh;overflow:auto;padding:8px 10px calc(10px + var(--safe-b))}
+@media (min-width:900px){#list{left:16px;right:auto;bottom:16px;top:72px;width:380px;max-height:none;border-radius:16px}}
+.car{display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:10px;align-items:center;width:100%;padding:10px 6px;border:none;border-bottom:1px solid var(--line);background:none;text-align:left;font:inherit;color:inherit;cursor:pointer}
+.car:last-child{border-bottom:none}
+.dot{width:14px;height:14px;border-radius:50%;background:var(--ok)}
+.dot.ng{background:var(--ng)}.dot.old{background:var(--old)}
+.car b{display:block;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.car small{display:block;font-size:12.5px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.car .r{text-align:right;font-size:13px;color:var(--sub);white-space:nowrap}
+.car .r b{font-size:16px;color:var(--ink)}
+.st{font-weight:700}.st.ng{color:var(--ng)}.st.old{color:var(--old)}.st.ok{color:var(--ok)}
+.empty{padding:14px 8px;color:var(--sub);font-size:14px;line-height:1.6}
+.gate{position:fixed;inset:0;z-index:2000;background:rgba(17,19,24,.55);display:flex;align-items:center;justify-content:center;padding:20px}
+.gate form{background:#fff;border-radius:16px;padding:20px;max-width:380px;width:100%}
+.gate h2{margin:0 0 8px;font-size:19px}
+.gate p{margin:0 0 12px;color:var(--sub);font-size:14px;line-height:1.6}
+.gate input{width:100%;min-height:48px;border-radius:10px;border:1.5px solid var(--line);font-size:16px;padding:0 12px}
+.gate button{margin-top:12px;width:100%;min-height:50px;border:none;border-radius:12px;background:var(--sign);color:#fff;font-size:17px;font-weight:700}
+.gate .err{color:var(--ng);font-size:13.5px;min-height:18px;margin-top:8px}
+.carm{background:none;border:none}
+.carm .lbl{position:absolute;left:50%;top:40px;transform:translateX(-50%);background:#fff;border:1.5px solid var(--ink);border-radius:6px;padding:1px 6px;font-size:12.5px;font-weight:700;white-space:nowrap;color:var(--ink)}
+.leaflet-control-attribution{font-size:10px}
+.leaflet-top{top:calc(48px + var(--safe-t))}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div id="map" role="application" aria-label="地図"></div>
+<header><b>KMLナビ 位置の管理画面</b><small id="upd">読み込み中…</small></header>
+<section id="list" aria-live="polite"><p class="empty">読み込み中…</p></section>
+<div id="gate" class="gate" hidden>
+  <form id="gateForm">
+    <h2>オーナーコード</h2>
+    <p>この画面は、オーナーコードを入れた人だけが見られます。オーナーコードの端末で「位置を管理画面に送る」をオンにして、GPSで案内しているあいだの現在地が出ます。</p>
+    <input id="code" type="password" autocomplete="current-password" placeholder="オーナーコード">
+    <div class="err" id="err" aria-live="polite"></div>
+    <button type="submit">開く</button>
+  </form>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var KEY = 'kmlnavi.code', map = null, marks = {}, trail = null, sel = null, fitted = false, timer = null, last = [];
+  function code() { try { return localStorage.getItem(KEY) || ''; } catch (e) { return ''; } }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function ago(ms) { var s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? s + '秒前' : s < 3600 ? Math.round(s / 60) + '分前' : Math.round(s / 3600) + '時間前'; }
+  function km(m) { return m == null ? '' : m >= 1000 ? (m / 1000).toFixed(1) + ' km' : Math.round(m) + ' m'; }
+  function state(c, now) {
+    var age = now - c.t;
+    if (!c.nav) return { k: 'old', t: '案内終了' };
+    if (age > 5 * 60e3) return { k: 'old', t: '更新なし' };
+    if (c.off) return { k: 'ng', t: 'ルート外' };
+    return { k: 'ok', t: '案内中' };
+  }
+  function initMap() {
+    if (map || typeof L === 'undefined') return;
+    map = L.map('map', { zoomControl: false }).setView([35.17, 136.9], 10);
+    L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル</a>' }).addTo(map);
+    L.control.zoom({ position: 'topright' }).addTo(map);
+  }
+  function icon(c, st) {
+    var col = st.k === 'ng' ? '#c4161c' : st.k === 'old' ? '#8f97a3' : '#1546c8', hd = c.hd == null ? 0 : c.hd;
+    var arrow = c.hd == null ? '' : '<path d="M20 6 L28 26 L20 21 L12 26 Z" fill="#fff" transform="rotate(' + Math.round(hd) + ' 20 20)"/>';
+    return L.divIcon({ className: 'carm', iconSize: [40, 40], iconAnchor: [20, 20],
+      html: '<svg viewBox="0 0 40 40" width="40" height="40"><circle cx="20" cy="20" r="17" fill="' + col + '" stroke="#fff" stroke-width="3"/>' + arrow + '</svg><span class="lbl">' + esc(c.name || '名前なし') + '</span>' });
+  }
+  function draw(j) {
+    var now = j.now, cars = j.cars || [], seen = {};
+    last = cars;
+    $('upd').textContent = '10秒ごとに更新・' + new Date().toLocaleTimeString('ja-JP');
+    if (!cars.length) {
+      $('list').innerHTML = '<p class="empty">24時間以内に位置を送った端末はありません。<br>オーナーコードの端末で、ルートの画面の「位置を管理画面に送る」をオンにして、GPSで案内を始めると出ます。</p>';
+    } else {
+      $('list').innerHTML = cars.map(function (c, i) {
+        var st = state(c, now);
+        return '<button class="car" data-i="' + i + '"><span class="dot ' + (st.k === 'ok' ? '' : st.k) + '"></span><span><b>' + esc(c.name || '名前なし') + '</b><small>' + esc(c.route || 'ルート名なし') + '</small></span>' +
+          '<span class="r"><b>' + (st.k === 'old' ? '–' : Math.round((c.spd || 0) * 3.6) + ' km/h') + '</b><br><span class="st ' + st.k + '">' + st.t + '</span>・' + ago(now - c.t) + (c.remain != null && st.k !== 'old' ? '<br>残り ' + km(c.remain) : '') + '</span></button>';
+      }).join('');
+      Array.prototype.forEach.call($('list').querySelectorAll('.car'), function (b) { b.addEventListener('click', function () { pick(cars[+b.getAttribute('data-i')]); }); });
+    }
+    if (!map) return;
+    cars.forEach(function (c) {
+      var st = state(c, now); seen[c.id] = 1;
+      if (!marks[c.id]) marks[c.id] = L.marker([c.lat, c.lon], { icon: icon(c, st), zIndexOffset: st.k === 'old' ? 0 : 500 }).addTo(map).on('click', function () { pick(c); });
+      else { marks[c.id].setLatLng([c.lat, c.lon]); marks[c.id].setIcon(icon(c, st)); }
+    });
+    Object.keys(marks).forEach(function (id) { if (!seen[id]) { map.removeLayer(marks[id]); delete marks[id]; } });
+    if (!fitted && cars.length) {
+      fitted = true;
+      var b = L.latLngBounds(cars.map(function (c) { return [c.lat, c.lon]; }));
+      if (cars.length === 1) map.setView(b.getCenter(), 14); else map.fitBounds(b, { padding: [60, 60] });
+    }
+    if (sel) loadTrail(sel, false);
+  }
+  function pick(c) { sel = c.id; if (map) map.setView([c.lat, c.lon], Math.max(map.getZoom(), 15)); loadTrail(c.id, true); }
+  function loadTrail(id) {
+    fetch('/api/fleet?trail=' + encodeURIComponent(id), { headers: { 'x-kn-code': code() }, cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) {
+      if (!map || !j.trail) return;
+      if (trail) map.removeLayer(trail);
+      var g = L.layerGroup(), pts = j.trail, seg = [], off = null;
+      function flush() { if (seg.length > 1) L.polyline(seg, { color: off ? '#c4161c' : '#1546c8', weight: 5, opacity: 0.8 }).addTo(g); }
+      pts.forEach(function (p) { if (off !== null && !!p.off !== off) { flush(); seg = seg.slice(-1); } off = !!p.off; seg.push([p.lat, p.lon]); });
+      flush(); trail = g.addTo(map);
+    }).catch(function () {});
+  }
+  function load() {
+    var c = code();
+    if (!c) { gate(''); return; }
+    fetch('/api/fleet', { headers: { 'x-kn-code': c }, cache: 'no-store' }).then(function (r) {
+      if (r.status === 403) { gate('オーナーコードが違います'); return null; }
+      if (r.status === 503) { $('list').innerHTML = '<p class="empty">サーバーの準備がまだです（Cloudflareで D1 データベースを KN_DB としてつなぐ必要があります）。</p>'; return null; }
+      return r.json();
+    }).then(function (j) { if (j) draw(j); }).catch(function () { $('upd').textContent = '通信できません'; });
+  }
+  function gate(msg) {
+    clearInterval(timer); timer = null;
+    $('gate').hidden = false; $('err').textContent = msg || ''; $('code').focus();
+  }
+  $('gateForm').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var v = $('code').value.trim(); if (!v) return;
+    try { localStorage.setItem(KEY, v); } catch (er) {}
+    $('gate').hidden = true; start();
+  });
+  function start() { load(); clearInterval(timer); timer = setInterval(load, 10000); }
+  initMap();
+  start();
+})();
+</script>
+</body>
+</html>
