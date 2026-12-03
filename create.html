@@ -1904,6 +1904,16 @@ function fpDecode(s) {
         var inner = []; try { inner = LZH.read(u8); } catch (e0) { inner = []; }
         for (var ii = 0; ii < inner.length && !(routes && routes.length); ii++) { if (inner[ii].data) { try { routes = TKS.parse(inner[ii].data); } catch (e1) { routes = null; } } }
       } else { try { routes = TKS.parse(u8); } catch (e) { routes = null; } }
+      if (S.conv === 'b2d') {
+        S.conv = null;
+        if (!routes || !routes.length) { toast('このファイルからは経路を読めませんでした（bin・tks のファイルを選んでください）'); return; }
+        S.tksRoutes = routes; S.tksName = file.name;
+        if (routes.length === 1) { b2dWrite(0); return; }
+        modal('<h2>どの経路を dfz にしますか</h2><p>このファイルには経路が ' + routes.length + ' 本入っています。</p>' +
+          routes.map(function (r, i) { return '<button class="btn" data-act="b2dPick" data-i="' + i + '">経路' + esc(r.no) + '：' + esc(short(r.from) || '出発地') + ' → ' + esc(short(r.to) || '目的地') + '</button>'; }).join('') +
+          '<button class="btn" data-act="close">閉じる</button>');
+        return;
+      }
       if (routes && routes.length) {
         S.tksRoutes = routes; S.tksName = file.name;
         if (routes.length === 1) { useTks(0); return; }
@@ -1944,6 +1954,38 @@ function fpDecode(s) {
     convNext();
   }
   function short(a) { var p = String(a || '').split(' '); return p.length > 1 ? p.slice(1).join(' ') : (p[0] || ''); }
+  // 許可証の交差点番号 -> dfz。番号はそのまま使い、間に入る交差点は道路情報便覧の「道のつながり」で足す（地図の線は使わない）
+  function b2dWrite(i) {
+    var r = S.tksRoutes && S.tksRoutes[i]; if (!r) return;
+    $('modal').hidden = true;
+    var codes = [], ids = [];
+    r.segs.forEach(function (sg, k) { if (k === 0 || codes[codes.length - 1] !== sg.a) codes.push(sg.a); codes.push(sg.b); });   // the same order as the permit
+    codes.forEach(function (c) { c = String(c || '').trim(); if (/^\d{10}$/.test(c) && ids[ids.length - 1] !== c) ids.push(c); });
+    if (ids.length < 2) { toast('この経路には交差点番号が入っていませんでした'); return; }
+    var base = (S.tksName || 'kyoka').replace(/\.[^.]+$/, '') + (S.tksRoutes.length > 1 ? '_経路' + r.no : '');
+    var key = function (id) { return bnKey(+id.slice(0, 6), +id.slice(6)); };
+    var tiles = {}; ids.forEach(function (id) { tiles[bnTile(+id.slice(0, 6))] = 1; });
+    $('busy').hidden = false; toast('道路情報便覧で、間の交差点を調べています…');
+    bnLoad(Object.keys(tiles).map(Number)).then(function () { return 1; }, function () { return 0; }).then(function (ok) {
+      $('busy').hidden = !S.busy && !S.queue.length;
+      var out = [ids[0]], added = 0, gaps = 0;
+      for (var k = 1; k < ids.length; k++) {
+        var ka = key(ids[k - 1]), kb = key(ids[k]);
+        if (ok && BN.node[ka] && BN.node[kb] && !(BN.adj[ka] && BN.adj[ka][kb])) {
+          var path = bnPath(ka, kb);
+          if (path) path.slice(1, -1).forEach(function (pk) { var nd = BN.node[pk]; if (nd && nd.n <= 9999) { var id = bnId(nd); if (out[out.length - 1] !== id) { out.push(id); added++; } } });
+          else gaps++;
+        }
+        if (out[out.length - 1] !== ids[k]) out.push(ids[k]);
+      }
+      var blob = new Blob([out.length + ',' + out.join(',') + '\r\n'], { type: 'application/octet-stream' }), a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = base + '.dfz'; document.body.appendChild(a); a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+      modal('<h2>dfzができました</h2><p>' + esc(base) + '.dfz（' + esc(short(r.from) || '出発地') + ' → ' + esc(short(r.to) || '目的地') + '）<br>交差点 ' + out.length + '個：許可証の番号 ' + ids.length + '個' + (added ? '＋間の交差点 ' + added + '個（便覧の道のつながりで足しました）' : '') + '。</p>' +
+        (!ok ? '<p><b>便覧のデータが読めなかったので、間の交差点は足していません。</b>申請システムで確かめてください。</p>' : gaps ? '<p><b>便覧の道でつながらない所が ' + gaps + 'か所</b>ありました。申請システムで確かめてください。</p>' : '') +
+        '<button class="btn primary" data-act="close">閉じる</button><button class="btn" data-act="b2dMap" data-i="' + i + '">地図でも見る</button>');
+    });
+  }
   function useTks(i) {
     var r = S.tksRoutes && S.tksRoutes[i]; if (!r) return;
     $('modal').hidden = true;
@@ -2053,27 +2095,32 @@ function fpDecode(s) {
         }
         return false;
       }).sort(function (a, b) { return cand[a].s - cand[b].s; });
-      var ids = [], gaps = 0, prev = null;
+      var ids = [], gaps = 0, added = 0, prev = null;
       keep.forEach(function (k) {
         var nd = BN.node[k]; if (nd.n > 9999) return;   // internal points of the data have no number on the form
-        if (prev && !(BN.adj[prev] && BN.adj[prev][k])) gaps++;
-        ids.push(bnId(nd)); prev = k;
+        if (prev && !(BN.adj[prev] && BN.adj[prev][k])) {   // not joined directly: the intersections in between, along the 便覧 roads
+          var path = bnPath(prev, k);
+          if (path) path.slice(1, -1).forEach(function (pk) { var q = BN.node[pk]; if (q && q.n <= 9999) { var id = bnId(q); if (ids[ids.length - 1] !== id) { ids.push(id); added++; } } });
+          else gaps++;
+        }
+        var id0 = bnId(nd); if (ids[ids.length - 1] !== id0) ids.push(id0);
+        prev = k;
       });
       if (ids.length < 2) { toast('このルートの上に、道路情報便覧の交差点が見つかりませんでした'); return; }
       var blob = new Blob([ids.length + ',' + ids.join(',') + '\r\n'], { type: 'application/octet-stream' }), a = document.createElement('a');
       a.href = URL.createObjectURL(blob); a.download = fileName().replace(/\.kml$/i, '') + '.dfz'; document.body.appendChild(a); a.click();
       setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
-      toast('dfzを保存しました（交差点 ' + ids.length + '個' + (gaps ? '・つながっていない所 ' + gaps + 'か所は申請システムで確かめてください' : '') + '）');
+      toast('dfzを保存しました（交差点 ' + ids.length + '個' + (added ? '・間の交差点 ' + added + '個を便覧の道のつながりで足しました' : '') + (gaps ? '・つながらない所 ' + gaps + 'か所は申請システムで確かめてください' : '') + '）');
       if (typeof done === 'function') done(ids.length, gaps);
     }, function (e) { $('busy').hidden = !S.busy && !S.queue.length; bnFail(e); });
   }
-  var CONV = { tks: ['tks からルートを作る', 'tks（申請書ファイル）'], bin: ['許可証のファイルからルートを作る', 'bin・tks・dfz・lzh'], dfz: ['dfz からルートを作る', 'dfz（経路情報データ）'], kml: ['KML を dfz に変換', 'KML'] };
+  var CONV = { tks: ['tks からルートを作る', 'tks（申請書ファイル）'], bin: ['許可証のファイルを KML で開く', 'bin・tks・dfz・lzh'], dfz: ['dfz からルートを作る', 'dfz（経路情報データ）'], b2d: ['bin・tks を dfz に変換', 'bin・tks・lzh'] };
   function convInit() {
-    var m = /#conv=(tks|bin|dfz|kml)\b/.exec(location.hash); if (!m) return;
+    var m = /#conv=(tks|bin|dfz|b2d)\b/.exec(location.hash); if (!m) return;
     S.conv = m[1];
     try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
     var T = CONV[S.conv];
-    modal('<h2>' + T[0] + '</h2><p>' + T[1] + ' のファイルを選んでください。' + (S.conv === 'kml' ? '線が通る交差点を道路情報便覧で調べて、dfzにします。' : '交差点番号の場所に点を置いて、道なりに線を引きます。KMLの保存は、地図で確かめてからです。') + '</p>' +
+    modal('<h2>' + T[0] + '</h2><p>' + T[1] + ' のファイルを選んでください。' + (S.conv === 'b2d' ? '許可証の交差点番号を通る順に使い、間に入る交差点は道路情報便覧の道のつながりで足して dfz にします（地図の線は使わないので、ずれは入りません）。' : '交差点番号の場所に点を置いて、道なりに線を引きます。KMLの保存は、地図で確かめてからです。') + '</p>' +
       '<button class="btn primary" data-act="convPick">ファイルを選ぶ</button><button class="btn" data-act="close">やめて、地図でルートを作る</button>');
   }
   function whenReady(cb) {   // after the road lines are calculated (at most 30 s)
@@ -2084,12 +2131,6 @@ function fpDecode(s) {
     if (!S.conv) return;
     var mode = S.conv; S.conv = null;
     whenReady(function () {
-      if (mode === 'kml') {
-        writeDfz(function (n, gaps) {
-          modal('<h2>dfzができました</h2><p>交差点 ' + n + '個を、通る順に書き出しました。' + (gaps ? 'つながっていない所が ' + gaps + 'か所あるので、申請システムで確かめてください。' : '') + '</p><button class="btn" data-act="close">地図で確かめる</button>');
-        });
-        return;
-      }
       modal('<h2>線ができました（まだ保存していません）</h2><p>' + esc(routeName()) + '・' + fmtKm(llDist(fullLine())) + '</p>' +
         '<p>交差点の間は、便覧の道をもとに道なりでつないだ線です。<b>許可された道からずれることがある</b>ので、許可証の経路図と、曲がる交差点ごとに照らし合わせてください。</p>' +
         '<p>ずれている所は、線を長押しして点を足すか、点をドラッグして直します。直したら「KMLを保存」で保存します。</p>' +
@@ -2308,7 +2349,9 @@ function fpDecode(s) {
     else if (act === 'plus') openPlus();
     else if (act === 'dxfgo') saveDxf();
     else if (act === 'tksPick') useTks(+b.getAttribute('data-i'));
-    else if (act === 'convPick') { $('modal').hidden = true; if (S.conv === 'kml' || needPro()) $('dfzFile').click(); }
+    else if (act === 'convPick') { $('modal').hidden = true; if (needPro()) $('dfzFile').click(); }
+    else if (act === 'b2dPick') { b2dWrite(+b.getAttribute('data-i')); }
+    else if (act === 'b2dMap') { $('modal').hidden = true; useTks(+b.getAttribute('data-i')); }
     else if (act === 'convSave' || act === 'convShare') { if (S.srv && !S.pro) { openPay('kml'); return; } $('modal').hidden = true; if (act === 'convSave') download(); else share(); }
     else if (act === 'code') showCode(false);
     else if (act === 'enter') enterCode();
