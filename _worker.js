@@ -194,7 +194,7 @@ async function api(request, env, url) {
       // alts = extra candidate lines: up to 2 for プロ (the app keeps the easiest), up to 4 (5 lines) for プロ＋ 「候補を5本探す」
       const na = q.get('alts') != null ? Math.max(0, Math.min(4, parseInt(q.get('alts'), 10) || 0)) : (q.get('alt') === '1' ? 2 : 0);
       if (truck && na > 2 && !(who && who.plus)) return json({ title: 'plus', error: 'plus_required' }, 402);
-      let h = 'https://router.hereapi.com/v8/routes?origin=' + o + '&destination=' + d + '&return=polyline,actions,summary&spans=functionalClass&apiKey=' + encodeURIComponent(env.HERE_API_KEY);
+      let h = 'https://router.hereapi.com/v8/routes?origin=' + o + (q.get('oc') != null ? (((c) => Number.isFinite(c) ? ';course=' + (((c % 360) + 360) % 360) : '')(parseInt(q.get('oc'), 10))) : '') + '&destination=' + d + (q.get('dc') != null ? (((c) => Number.isFinite(c) ? ';course=' + (((c % 360) + 360) % 360) : '')(parseInt(q.get('dc'), 10))) : '') + '&return=polyline,actions,summary&spans=functionalClass&apiKey=' + encodeURIComponent(env.HERE_API_KEY);
       if (truck) {
         const L = num(q.get('L'), 2, 60), W = num(q.get('W'), 1, 8), H = num(q.get('H'), 1, 8), T = num(q.get('T'), 1, 500), trailer = q.get('veh') === 'trailer';
         h += '&transportMode=truck&vehicle[type]=' + (trailer ? 'tractor' : 'straightTruck') + (trailer ? '&vehicle[trailerCount]=1' : '');
@@ -206,7 +206,9 @@ async function api(request, env, url) {
       // big vehicles: no difficult turns or U-turns; 下道 (hw=0): no expressways or toll roads
       const feats = (truck && q.get('avoid') !== '0' ? ['difficultTurns', 'uTurns'] : []).concat(q.get('hw') === '0' ? ['controlledAccessHighway', 'tollRoad'] : []);
       if (feats.length) h += '&avoid[features]=' + feats.join(',');
-      const via = String(q.get('via') || '').split(';').map(ll).filter(Boolean).slice(0, 60);   // 便覧 intersections the line must pass
+      // 便覧 points the line must pass: "lat,lon" or "lat,lon,course" (the direction of the permit road there)
+      const crs = (v) => { const n = parseInt(v, 10); return Number.isFinite(n) ? ';course=' + (((n % 360) + 360) % 360) : ''; };
+      const via = String(q.get('via') || '').split(';').map((s) => { const p = s.split(','); const v = ll(p[0] + ',' + p[1]); return v ? v + (p.length > 2 ? crs(p[2]) : '') : null; }).filter(Boolean).slice(0, 60);
       via.forEach((v) => { h += '&via=' + v + '!passThrough=true'; });
       if (truck && na && !via.length) h += '&alternatives=' + na;
       const r = await fetch(h);

@@ -767,8 +767,18 @@ function fpDecode(s) {
     if (at == null || at >= S.pts.length) S.pts.push(p); else S.pts.splice(at, 0, p);
     syncLegs(); rebuild(); save();
   }
-  function movePoint(i, lat, lon) { pushHist(); S.pts[i].lat = lat; S.pts[i].lon = lon; syncLegs(); rebuild(); save(); }
-  function delPoint(i) { pushHist(); S.pts.splice(i, 1); if (S.pts[i]) delete S.pts[i].via; syncLegs(); rebuild(); save(); }
+  function movePoint(i, lat, lon) { pushHist(); S.pts[i].lat = lat; S.pts[i].lon = lon; syncLegs(); requeueFrom(i - 1); rebuild(); save(); }
+  // a permit route: when a point changes, the lines before it stay; from the line just before it to the goal, draw again one by one, in order
+  // (each line starts the way the previous one came in, so nothing after the change is left bent)
+  function requeueFrom(i) {
+    if (!S.ref) return;
+    i = Math.max(0, i);
+    S.legs.forEach(function (l, k) { if (k >= i && l.mode !== 'line' && l.state === 'ok') l.state = 'wait'; });
+    S.queue = S.legs.filter(function (l) { return l.state === 'wait'; }).map(function (l) { return l.key; });
+    S.offMsg = null;
+    runQueue();
+  }
+  function delPoint(i) { pushHist(); var gone = S.pts.splice(i, 1)[0]; if (S.pts[i]) { if (gone && gone.pv && S.pts[i].pv && i > 0) { var vv = (gone.via || []).concat(S.pts[i].via || []); S.pts[i].via = vv.length ? vv : null; } else delete S.pts[i].via; } syncLegs(); requeueFrom(i - 1); rebuild(); save(); }
   // swap two points in the route order; the way each line is drawn (道なり/下道/直線) stays with its place in the order
   function swapPts(i, j) {
     if (j < 0 || j >= S.pts.length || i === j) return;
@@ -866,7 +876,7 @@ function fpDecode(s) {
       var a = S.pts[i], b = S.pts[i + 1], mode = b.mode || 'road', key = legKey(a, b, mode, b.via);
       if (old[key]) legs.push(old[key]);
       else if (mode === 'line') legs.push({ mode: mode, key: key, ll: [[a.lat, a.lon], [b.lat, b.lon]], state: 'ok', man: [] });
-      else { legs.push({ mode: mode, key: key, ll: [[a.lat, a.lon], [b.lat, b.lon]], state: 'wait', via: b.via || null }); need.push(key); }
+      else { legs.push({ mode: mode, key: key, ll: [[a.lat, a.lon], [b.lat, b.lon]], state: 'wait', via: b.via || null, pv: b.pv ? 1 : 0 }); need.push(key); }
     }
     S.legs = legs;
     S.queue = S.queue.filter(function (k) { return legs.some(function (l) { return l.key === k; }); });
@@ -876,15 +886,23 @@ function fpDecode(s) {
   // ask the route server for lines between two points.
   // resolves { rs: [{ ll, man, narrow, warn, len, sec }], note }, rejects { why, status }
   // nAlt = how many extra candidate lines to ask for (HERE: up to 6; the free OSRM server gives a few at most)
-  function fetchRoutes(c, prof, local, nAlt, via) {
+  function fetchRoutes(c, prof, local, nAlt, via, c0, c1) {
     via = via && via.length ? via : null; if (via) nAlt = 0;
+    var hasC = c0 != null || c1 != null || (via && via.some(function (q) { return q[2] != null; }));
+    var crs = function (v) { return v != null ? ';course=' + ((Math.round(v) % 360 + 360) % 360) : ''; };
     var ctl = typeof AbortController === 'function' ? new AbortController() : null, to = setTimeout(function () { if (ctl) ctl.abort(); }, 25000);
     var opt = { signal: ctl ? ctl.signal : undefined };
     function fin(v) { clearTimeout(to); return v; }
     function fail(why, status, code) { clearTimeout(to); throw { why: why || '', status: status || 0, code: code || '' }; }
     if (prof === 'osrm') {
       var ou = OSRM + c[1] + ',' + c[0] + ';' + (via ? via.map(function (q) { return q[1].toFixed(6) + ',' + q[0].toFixed(6); }).join(';') + ';' : '') + c[3] + ',' + c[2] + '?overview=full&geometries=geojson&steps=true' + (nAlt ? '&alternatives=' + Math.min(3, nAlt) : ''), note = '';
-      return fetch(ou + (local ? '&exclude=motorway' : ''), opt).then(function (r) { if (r.ok || !local) return r.ok ? r.json() : null; note = 'この区間は下道だけで探せなかったので、高速を含めて引きました'; return fetch(ou, opt).then(function (r2) { return r2.ok ? r2.json() : null; }); }).then(function (j) {
+      // bearings: the snapped road must run in the permit's direction (never the other side of a divided road, never a crossing road)
+      var brs = hasC ? '&bearings=' + [c0].concat(via ? via.map(function (q) { return q[2]; }) : []).concat([c1]).map(function (v, k) { return v == null ? '' : ((Math.round(v) % 360 + 360) % 360) + ',' + (k === 0 ? 90 : 60); }).join(';') : '';
+      if (brs) { var ou0 = ou; ou = ou + brs + '&continue_straight=false'; }
+      return fetch(ou + (local ? '&exclude=motorway' : ''), opt).then(function (r) {
+        if (!r.ok && brs) { ou = ou0; return fetch(ou + (local ? '&exclude=motorway' : ''), opt); }   // no road in that direction there: without the directions
+        return r;
+      }).then(function (r) { if (r.ok || !local) return r.ok ? r.json() : null; note = 'この区間は下道だけで探せなかったので、高速を含めて引きました'; return fetch(ou, opt).then(function (r2) { return r2.ok ? r2.json() : null; }); }).then(function (j) {
         var rs = (j && j.code === 'Ok' && j.routes || []).map(function (rt) {
           var g = rt.geometry; if (!g || !g.coordinates || g.coordinates.length < 2) return null;
           var man = [];
@@ -905,8 +923,8 @@ function fpDecode(s) {
     }
     var truck = /truck/.test(prof), d = rdims();
     var srv = prof.indexOf('srv-') === 0;
-    var base = srv ? 'api/here/route?origin=' + c[0] + ',' + c[1] + '&destination=' + c[2] + ',' + c[3] + (via ? '&via=' + via.map(function (q) { return q[0].toFixed(6) + ',' + q[1].toFixed(6); }).join(';') : '') + (local ? '&hw=0' : '') + '&mode=' + (truck ? 'truck&alts=' + (nAlt || 0) + '&veh=' + S.veh + '&L=' + d.L + '&W=' + d.W + '&H=' + d.H + '&T=' + d.T : 'car')
-      : 'https://router.hereapi.com/v8/routes?origin=' + c[0] + ',' + c[1] + '&destination=' + c[2] + ',' + c[3] + '&return=polyline,actions,summary&apiKey=' + encodeURIComponent(hereKey()) + (truck && nAlt ? '&alternatives=' + nAlt : '') + (via ? via.map(function (q) { return '&via=' + q[0].toFixed(6) + ',' + q[1].toFixed(6) + '!passThrough=true'; }).join('') : '');
+    var base = srv ? 'api/here/route?origin=' + c[0] + ',' + c[1] + '&destination=' + c[2] + ',' + c[3] + (c0 != null ? '&oc=' + Math.round(c0) : '') + (c1 != null ? '&dc=' + Math.round(c1) : '') + (via ? '&via=' + via.map(function (q) { return (+q[0]).toFixed(6) + ',' + (+q[1]).toFixed(6) + (q[2] != null ? ',' + Math.round(q[2]) : ''); }).join(';') : '') + (local ? '&hw=0' : '') + '&mode=' + (truck ? 'truck&alts=' + (nAlt || 0) + '&veh=' + S.veh + '&L=' + d.L + '&W=' + d.W + '&H=' + d.H + '&T=' + d.T : 'car')
+      : 'https://router.hereapi.com/v8/routes?origin=' + c[0] + ',' + c[1] + crs(c0) + '&destination=' + c[2] + ',' + c[3] + crs(c1) + '&return=polyline,actions,summary&apiKey=' + encodeURIComponent(hereKey()) + (truck && nAlt ? '&alternatives=' + nAlt : '') + (via ? via.map(function (q) { return '&via=' + (+q[0]).toFixed(6) + ',' + (+q[1]).toFixed(6) + crs(q[2]) + '!passThrough=true'; }).join('') : '');
     if (srv) opt.headers = { 'x-kn-code': licCode() };
     if (!srv) base += truck ? '&transportMode=truck&vehicle[type]=' + (S.veh === 'trailer' ? 'tractor' : 'straightTruck') + (S.veh === 'trailer' ? '&vehicle[trailerCount]=1' : '') +
       (d.T > 0 ? '&vehicle[grossWeight]=' + Math.round(d.T * 1000) : '') + (d.H > 0 ? '&vehicle[height]=' + Math.round(d.H * 100) : '') + (d.W > 0 ? '&vehicle[width]=' + Math.round(d.W * 100) : '') + (d.L > 0 ? '&vehicle[length]=' + Math.round(d.L * 100) : '')
@@ -939,17 +957,34 @@ function fpDecode(s) {
     if (!leg) { runQueue(); return; }
     S.busy = 1; $('busy').hidden = false;
     var c = key.split(','), prof = c[4].split('|')[1] || 'osrm', local = c[4].split('|')[2] === 'local';
+    var li = S.legs.indexOf(leg), A = S.pts[li], B = S.pts[li + 1], c0 = null, c1 = null;
+    if (leg.pv || S.ref) {
+      // a permit route: the permit decides which roads may be used, so no truck "can't pass" rules here
+      if (leg.pv) prof = prof.indexOf('srv-') === 0 ? 'srv-car' : prof === 'osrm' ? 'osrm' : 'here2-car';
+      var pl = li > 0 ? S.legs[li - 1] : null;
+      // leave a pin the way the permit road leaves it; a point added by hand (e) continues the way the previous line came in
+      if (A && A.cOut != null && !A.e) c0 = A.cOut; else if (pl && pl.state === 'ok' && pl.mode !== 'line') c0 = endBrg(pl.ll);
+      if (B && B.cIn != null && !B.e) c1 = B.cIn;
+    }
+    leg.c0u = c0;
     var done = function (ll, why, warn, man, narrow, info) {
       S.busy = 0;
       S.legs.forEach(function (l) { if (l.key === key) { if (ll) { l.ll = ll; l.state = 'ok'; l.warn = warn || ''; l.man = man || []; l.narrow = narrow || []; } else { l.state = 'err'; l.why = why || ''; } } });
       if (!ll) toast(why || '道なりの線を計算できませんでした。点を少し動かすか、直線にしてください');
       else if (warn) toast(warn);
       else if (info) toast(info);
+      // from the start, one by one: if this line now ends in another direction, the next line (from a hand-added point) is drawn again
+      if (ll && S.ref) {
+        var ix = -1; S.legs.forEach(function (l, k) { if (l.key === key) ix = k; });
+        var nx = ix >= 0 ? S.legs[ix + 1] : null, P = S.pts[ix + 1];
+        if (nx && nx.state === 'ok' && nx.mode !== 'line' && P && (P.e || P.cOut == null) && nx.c0u != null && angDiff(endBrg(ll), nx.c0u) > 45) { nx.state = 'wait'; S.queue.unshift(nx.key); }
+      }
       rebuild(); save();
       setTimeout(runQueue, 350);   // be gentle with the servers
     };
     var big = /truck/.test(prof) || (prof === 'osrm' && S.veh !== 'car');
-    fetchRoutes(c, prof, local, big ? 2 : 0, leg.via).then(function (v) {
+    if (leg.pv) big = false;
+    fetchRoutes(c, prof, local, big ? 2 : 0, leg.via, c0, c1).then(function (v) {
       var pk = pickRoute(v.rs), b = v.rs[pk.i];
       done(b.ll, '', b.warn || v.note, b.man, b.narrow, pk.info);
     }, function (e) {
@@ -957,6 +992,14 @@ function fpDecode(s) {
       if (e.status === 402) { done(null, e.why); S.pro = S.plus = false; acctUI(); openPay('truck'); return; }
       done(null, e.why);
     });
+  }
+  function angDiff(a, b) { return Math.abs(((a - b + 540) % 360) - 180); }
+  // the direction a line ends in (its last 30 m)
+  function endBrg(ll) {
+    if (!ll || ll.length < 2) return null;
+    var e = ll[ll.length - 1], k = ll.length - 2, d = 0;
+    while (k > 0 && (d = H(ll[k], e)) < 30) k--;
+    return Math.round(KN.bearing({ lat: ll[k][0], lon: ll[k][1] }, { lat: e[0], lon: e[1] }));
   }
   function readHere(r0) {
     var ll = [], warn = '', man = [], narrow = [], sec = 0, len = 0;
@@ -1342,6 +1385,29 @@ function fpDecode(s) {
     }
     drawRef(); analyse(); stats(); renderOrder(); staleCheck();
   }
+  // permit intersections that the drawn line does not pass (60 m or more away from it)
+  function permitOff() {
+    var R = S.refN || [], segs = [];
+    if (!R.length) return [];
+    var lat0 = R[0].lat, kx = 111320 * Math.cos(lat0 * Math.PI / 180), ky = 110540;
+    function xy(a, b) { return [(b - R[0].lon) * kx, (a - lat0) * ky]; }
+    S.legs.forEach(function (l) { if (l.state !== 'ok' || !l.ll) return; for (var i = 1; i < l.ll.length; i++) segs.push([xy(l.ll[i - 1][0], l.ll[i - 1][1]), xy(l.ll[i][0], l.ll[i][1])]); });
+    if (!segs.length) return [];
+    var out = [];
+    R.forEach(function (n, k) {
+      if (k === 0 || k === R.length - 1) return;   // the very start / end may be off the road (a yard)
+      var p = xy(n.lat, n.lon), best = 1e18;
+      for (var i = 0; i < segs.length && best > 1; i++) {
+        var a = segs[i][0], b = segs[i][1];
+        if (Math.min(a[0], b[0]) - 60 > p[0] || Math.max(a[0], b[0]) + 60 < p[0] || Math.min(a[1], b[1]) - 60 > p[1] || Math.max(a[1], b[1]) + 60 < p[1]) continue;
+        var dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy, t = L2 ? ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L2 : 0;
+        t = Math.max(0, Math.min(1, t)); var ex = a[0] + t * dx - p[0], ey = a[1] + t * dy - p[1], d = Math.sqrt(ex * ex + ey * ey);
+        if (d < best) best = d;
+      }
+      if (best >= 60) out.push({ lat: n.lat, lon: n.lon, id: n.id, name: n.name, d: best > 1e17 ? 999 : best });
+    });
+    return out;
+  }
   // the permit line from a bin / tks / dfz, shown as it is (orange dotted) so the pins can be matched to it by hand
   function drawRef() {
     if (!S.map) return;
@@ -1353,15 +1419,33 @@ function fpDecode(s) {
       L.circleMarker([n.lat, n.lon], { radius: 4, color: '#e8730c', weight: 2, fillColor: '#fff', fillOpacity: 1, bubblingMouseEvents: false })
         .bindPopup('<div class="pop"><h3>許可の経路の交差点</h3><p>交差点番号 ' + esc(n.id) + (n.name ? '<br>' + esc(n.name) : '') + '</p></div>', { maxWidth: 240 }).addTo(g);
     });
+    var off = permitOff();
+    off.forEach(function (n) {
+      L.circleMarker([n.lat, n.lon], { radius: 9, color: '#c4161c', weight: 3, fillColor: '#fff', fillOpacity: 0.6, bubblingMouseEvents: false })
+        .bindPopup('<div class="pop"><h3>線が許可の経路から離れています</h3><p>交差点番号 ' + esc(n.id) + (n.name ? '<br>' + esc(n.name) : '') + '<br>線から約' + Math.round(n.d) + 'm。近くの点をドラッグするか、線を長押しして点を足して合わせてください。</p></div>', { maxWidth: 260 }).addTo(g);
+    });
     S.L.ref = g.addTo(S.map);
     if (S.L.ref.bringToBack) S.L.ref.eachLayer(function (l) { if (l.bringToBack) l.bringToBack(); });
+    var idle = !S.busy && !S.queue.length && !S.legs.some(function (l) { return l.state === 'wait'; });
+    if (idle && S.legs.length) {
+      var msg = off.length ? '許可の経路から線が離れている所が ' + off.length + 'か所あります（赤い丸）' : '線は、許可の経路の交差点を全部通っています';
+      if (msg !== S.offMsg) { S.offMsg = msg; toast(msg); }
+    }
   }
   function insertOnLeg(i, latlng) {
     if (!S.legs[i]) return;
     var p = { lat: latlng.lat, lng: latlng.lng };
     pushHist();
-    S.pts.splice(i + 1, 0, { lat: p.lat, lon: p.lng, name: '', mode: S.pts[i + 1].mode || 'road', e: nextE() }); delete S.pts[i + 2].via;
-    syncLegs(); rebuild(); save();
+    var nb = S.pts[i + 1], vs = nb.via || null, np = { lat: p.lat, lon: p.lng, name: '', mode: nb.mode || 'road', e: nextE() };
+    if (vs && vs.length && nb.pv) {   // split the hidden via points at the new point: those before it go to the new line, the rest stay
+      var A0 = S.pts[i], best = 0, bd = 1e18, dA = function (q) { return H([A0.lat, A0.lon], [q[0], q[1]]); }, dP = H([A0.lat, A0.lon], [p.lat, p.lng]);
+      vs.forEach(function (q, k) { var d = Math.abs(dA(q) - dP) + H([q[0], q[1]], [p.lat, p.lng]); if (d < bd) { bd = d; best = k; } });
+      var cut = dA(vs[best]) < dP ? best + 1 : best;
+      np.via = vs.slice(0, cut); np.pv = 1; nb.via = vs.slice(cut);
+      if (!np.via.length) np.via = null; if (!nb.via.length) nb.via = null;
+    } else delete nb.via;
+    S.pts.splice(i + 1, 0, np);
+    syncLegs(); requeueFrom(i); rebuild(); save();
     toast('点 e' + S.pts[i + 1].e + ' を足しました。ドラッグで動かせます');
   }
 
@@ -2055,7 +2139,31 @@ function fpDecode(s) {
         turnIx.push(i); turnIx.deg = dg;
       }
       if (turnIx[turnIx.length - 1] !== chain.length - 1) turnIx.push(chain.length - 1);
-      var pts = turnIx.map(function (ix) { var nd = chain[ix]; return { lat: nd.lat, lon: nd.lon, name: String(names[bnId(nd)] || nd.name || '').slice(0, 30), mode: 'road', bn: bnId(nd) }; }), legs = [];
+      var pts = turnIx.map(function (ix) { var nd = chain[ix]; return { lat: nd.lat, lon: nd.lon, name: String(names[bnId(nd)] || nd.name || '').slice(0, 30), mode: 'road', bn: bnId(nd), cx: ix }; }), legs = [];
+      // the direction of the permit road leaving / reaching a chain node (measured 25 m or more away)
+      function brgOut(ix) { var j = ix + 1; while (j < chain.length - 1 && cs[j] - cs[ix] < 25) j++; return j < chain.length && j > ix ? Math.round(brgNd(chain[ix], chain[j])) : null; }
+      function brgIn(ix) { var j = ix - 1; while (j > 0 && cs[ix] - cs[j] < 25) j--; return j >= 0 && j < ix ? Math.round(brgNd(chain[j], chain[ix])) : null; }
+      pts.forEach(function (q) { q.cOut = brgOut(q.cx); q.cIn = brgIn(q.cx); });
+      // hidden via points between two pins: 30 m past each permit intersection, on the road it leaves by, with that direction.
+      // the route server has to pass them, so the line cannot leave the permitted roads (the pins stay only at the named intersections)
+      for (var pk = 1; pk < pts.length; pk++) {
+        var PA = pts[pk - 1], PB = pts[pk], legL = cs[PB.cx] - cs[PA.cx], gap = Math.max(300, legL / 45), vias = [], lastAt = cs[PA.cx];
+        for (var vj = PA.cx + 1; vj < PB.cx; vj++) {
+          var segL = cs[vj + 1] - cs[vj], at = cs[vj] + 30, bi = brgIn(vj), bo = brgOut(vj);
+          var turn = bi != null && bo != null && Math.abs(((bo - bi + 540) % 360) - 180) >= 30;   // the permit turns here: always a point just after it
+          if (segL < 70 || at - cs[PA.cx] < 80 || cs[PB.cx] - at < 80 || (!turn && at - lastAt < gap)) continue;
+          var vf = 30 / segL, v0 = chain[vj], v1 = chain[vj + 1];
+          vias.push([+(v0.lat + (v1.lat - v0.lat) * vf).toFixed(6), +(v0.lon + (v1.lon - v0.lon) * vf).toFixed(6), Math.round(brgNd(v0, v1)), turn ? 1 : 0]); lastAt = at;
+        }
+        if (vias.length > 50) {   // too many for one request: keep every turn, thin the straight ones
+          var nT = vias.filter(function (q) { return q[3]; }).length, keepS = Math.max(0, 50 - nT), sIdx = 0, nS = vias.length - nT;
+          vias = vias.filter(function (q) { if (q[3]) return true; var k = sIdx++; return keepS > 0 && Math.floor(k * keepS / nS) !== Math.floor((k + 1) * keepS / nS); }).slice(0, 50);
+        }
+        vias = vias.map(function (q) { return [q[0], q[1], q[2]]; });
+        PB.via = vias.length ? vias : null; PB.pv = 1;
+      }
+      pts.forEach(function (q) { delete q.cx; });
+      S.offMsg = null;
       // start and goal written in a permit: joined to the first / last intersection along the road
       // start and goal on (almost) the first / last intersection: one pin with the place name
       if (from) { if (H([from.lat, from.lon], [pts[0].lat, pts[0].lon]) < 30) pts[0].name = from.name || pts[0].name; else pts.unshift({ lat: from.lat, lon: from.lon, name: from.name || '出発地', mode: 'road' }); }
