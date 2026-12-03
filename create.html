@@ -886,7 +886,7 @@ function fpDecode(s) {
   // ask the route server for lines between two points.
   // resolves { rs: [{ ll, man, narrow, warn, len, sec }], note }, rejects { why, status }
   // nAlt = how many extra candidate lines to ask for (HERE: up to 6; the free OSRM server gives a few at most)
-  function fetchRoutes(c, prof, local, nAlt, via, c0, c1) {
+  function fetchRoutes(c, prof, local, nAlt, via, c0, c1, stops) {
     via = via && via.length ? via : null; if (via) nAlt = 0;
     var hasC = c0 != null || c1 != null || (via && via.some(function (q) { return q[2] != null; }));
     var crs = function (v) { return v != null ? ';course=' + ((Math.round(v) % 360 + 360) % 360) : ''; };
@@ -915,7 +915,11 @@ function fpDecode(s) {
             });
           });
           var ll = g.coordinates.map(function (q) { return [q[1], q[0]]; });
-          return { ll: ll, man: man, narrow: [], warn: '', len: rt.distance || llDist(ll), sec: rt.duration || 0 };
+          var secs = (rt.legs || []).map(function (lg) {   // the line of each stretch (between two points sent)
+            var q = []; (lg.steps || []).forEach(function (st) { var gc = st.geometry && st.geometry.coordinates; if (gc) gc.forEach(function (x) { var l2 = q[q.length - 1]; if (!l2 || l2[0] !== x[1] || l2[1] !== x[0]) q.push([x[1], x[0]]); }); });
+            return { ll: q, len: lg.distance != null ? lg.distance : llDist(q) };
+          });
+          return { ll: ll, man: man, narrow: [], warn: '', len: rt.distance || llDist(ll), sec: rt.duration || 0, secs: secs };
         }).filter(Boolean);
         if (!rs.length) fail('');
         return fin({ rs: rs, note: note });
@@ -923,8 +927,8 @@ function fpDecode(s) {
     }
     var truck = /truck/.test(prof), d = rdims();
     var srv = prof.indexOf('srv-') === 0;
-    var base = srv ? 'api/here/route?origin=' + c[0] + ',' + c[1] + '&destination=' + c[2] + ',' + c[3] + (c0 != null ? '&oc=' + Math.round(c0) : '') + (c1 != null ? '&dc=' + Math.round(c1) : '') + (via ? '&via=' + via.map(function (q) { return (+q[0]).toFixed(6) + ',' + (+q[1]).toFixed(6) + (q[2] != null ? ',' + Math.round(q[2]) : ''); }).join(';') : '') + (local ? '&hw=0' : '') + '&mode=' + (truck ? 'truck&alts=' + (nAlt || 0) + '&veh=' + S.veh + '&L=' + d.L + '&W=' + d.W + '&H=' + d.H + '&T=' + d.T : 'car')
-      : 'https://router.hereapi.com/v8/routes?origin=' + c[0] + ',' + c[1] + crs(c0) + '&destination=' + c[2] + ',' + c[3] + crs(c1) + '&return=polyline,actions,summary&apiKey=' + encodeURIComponent(hereKey()) + (truck && nAlt ? '&alternatives=' + nAlt : '') + (via ? via.map(function (q) { return '&via=' + (+q[0]).toFixed(6) + ',' + (+q[1]).toFixed(6) + crs(q[2]) + '!passThrough=true'; }).join('') : '');
+    var base = srv ? 'api/here/route?origin=' + c[0] + ',' + c[1] + '&destination=' + c[2] + ',' + c[3] + (c0 != null ? '&oc=' + Math.round(c0) : '') + (c1 != null ? '&dc=' + Math.round(c1) : '') + (stops ? '&stop=1' : '') + (via ? '&via=' + via.map(function (q) { return (+q[0]).toFixed(6) + ',' + (+q[1]).toFixed(6) + (q[2] != null ? ',' + Math.round(q[2]) : ''); }).join(';') : '') + (local ? '&hw=0' : '') + '&mode=' + (truck ? 'truck&alts=' + (nAlt || 0) + '&veh=' + S.veh + '&L=' + d.L + '&W=' + d.W + '&H=' + d.H + '&T=' + d.T : 'car')
+      : 'https://router.hereapi.com/v8/routes?origin=' + c[0] + ',' + c[1] + crs(c0) + '&destination=' + c[2] + ',' + c[3] + crs(c1) + '&return=polyline,actions,summary&apiKey=' + encodeURIComponent(hereKey()) + (truck && nAlt ? '&alternatives=' + nAlt : '') + (via ? via.map(function (q) { return '&via=' + (+q[0]).toFixed(6) + ',' + (+q[1]).toFixed(6) + crs(q[2]) + (stops ? '' : '!passThrough=true'); }).join('') : '');
     if (srv) opt.headers = { 'x-kn-code': licCode() };
     if (!srv) base += truck ? '&transportMode=truck&vehicle[type]=' + (S.veh === 'trailer' ? 'tractor' : 'straightTruck') + (S.veh === 'trailer' ? '&vehicle[trailerCount]=1' : '') +
       (d.T > 0 ? '&vehicle[grossWeight]=' + Math.round(d.T * 1000) : '') + (d.H > 0 ? '&vehicle[height]=' + Math.round(d.H * 100) : '') + (d.W > 0 ? '&vehicle[width]=' + Math.round(d.W * 100) : '') + (d.L > 0 ? '&vehicle[length]=' + Math.round(d.L * 100) : '')
@@ -984,8 +988,9 @@ function fpDecode(s) {
     };
     var big = /truck/.test(prof) || (prof === 'osrm' && S.veh !== 'car');
     if (leg.pv) big = false;
-    fetchRoutes(c, prof, local, big ? 2 : 0, leg.via, c0, c1).then(function (v) {
+    fetchRoutes(c, prof, local, big ? 2 : 0, leg.via, c0, c1, !!leg.pv).then(function (v) {
       var pk = pickRoute(v.rs), b = v.rs[pk.i];
+      if (S.ref && (leg.pv || (A && A.e) || (B && B.e))) { var cl = cleanPermitLeg(b, leg, A, B); leg.fixed = cl.fixed; leg.cutN = cl.cuts; b = cl; }
       done(b.ll, '', b.warn || v.note, b.man, b.narrow, pk.info);
     }, function (e) {
       e = e || {};
@@ -994,6 +999,70 @@ function fpDecode(s) {
     });
   }
   function angDiff(a, b) { return Math.abs(((a - b + 540) % 360) - 180); }
+  /* ---------- a permit route: keep the line on the permit ---------- */
+  function refCum() {
+    if (!S.ref) return null;
+    if (S.refC && S.refC.n === S.ref) return S.refC.c;
+    var c = [0]; for (var i = 1; i < S.ref.length; i++) c.push(c[i - 1] + H(S.ref[i - 1], S.ref[i]));
+    S.refC = { n: S.ref, c: c }; return c;
+  }
+  function refAt(p) { var R = S.ref, rc = refCum(), best = 1e18, bk = 0; for (var k = 0; k < R.length; k++) { var d = H(R[k], p); if (d < best) { best = d; bk = k; } } return rc[bk]; }
+  function refSlice(a0, a1) { var R = S.ref, rc = refCum(), out = []; for (var k = 0; k < R.length; k++) if (rc[k] > a0 && rc[k] < a1) out.push(R[k]); return out; }
+  // does the permit itself pass this place twice (e.g. into a port and back)? then a return there is real
+  function permitReturns(p) {
+    var R = S.ref, rc = refCum(); if (!R) return false;
+    var hits = []; for (var k = 0; k < R.length; k++) if (H(R[k], p) < 80) hits.push(rc[k]);
+    for (var a = 0; a < hits.length; a++) for (var b = a + 1; b < hits.length; b++) if (Math.abs(hits[b] - hits[a]) > 300) return true;
+    return false;
+  }
+  // cut out a round trip: the line comes back within 25 m of where it was and goes on the same way (±60°)
+  function loopCut(ll, ok) {
+    if (ll.length < 4) return { ll: ll, ok: ok, n: 0 };
+    var lat0 = ll[0][0], lon0 = ll[0][1], kx = 111320 * Math.cos(lat0 * Math.PI / 180), ky = 110540;
+    var P = ll.map(function (q) { return [(q[1] - lon0) * kx, (q[0] - lat0) * ky]; }), cs = [0], G = {};
+    for (var i = 1; i < P.length; i++) cs.push(cs[i - 1] + Math.sqrt(Math.pow(P[i][0] - P[i - 1][0], 2) + Math.pow(P[i][1] - P[i - 1][1], 2)));
+    P.forEach(function (p, k) { var key = Math.floor(p[0] / 25) + ',' + Math.floor(p[1] / 25); (G[key] = G[key] || []).push(k); });
+    function hd(a, b) { return Math.atan2(P[b][0] - P[a][0], P[b][1] - P[a][1]) * 180 / Math.PI; }
+    function back(k0) { var k = k0; while (k > 0 && cs[k0] - cs[k] < 40) k--; return k === k0 ? null : hd(k, k0); }
+    function fwd(k0) { var k = k0; while (k < P.length - 1 && cs[k] - cs[k0] < 40) k++; return k === k0 ? null : hd(k0, k); }
+    var keep = [], n = 0; i = 0;
+    while (i < P.length) {
+      keep.push(i);
+      var best = -1, cx = Math.floor(P[i][0] / 25), cy = Math.floor(P[i][1] / 25), a0 = back(i);
+      for (var dx = -1; dx <= 1; dx++) for (var dy = -1; dy <= 1; dy++) (G[(cx + dx) + ',' + (cy + dy)] || []).forEach(function (j) {
+        if (a0 == null || j <= i + 1 || j <= best || cs[j] - cs[i] < 60) return;
+        if (Math.sqrt(Math.pow(P[j][0] - P[i][0], 2) + Math.pow(P[j][1] - P[i][1], 2)) >= 25) return;
+        var b0 = fwd(j); if (b0 == null || Math.abs(((b0 - a0 + 540) % 360) - 180) > 60) return;
+        best = j;
+      });
+      if (best > 0 && !permitReturns(ll[i])) { n++; i = best; } else i++;
+    }
+    return { ll: keep.map(function (k) { return ll[k]; }), ok: keep.map(function (k) { return ok[k]; }), n: n };
+  }
+  // one line between two pins of a permit route: every stretch (pin / via point / … / pin) is compared with the permit.
+  // a stretch much longer than the permit (up on an expressway and back, round the block …) takes the permit's own line instead
+  function cleanPermitLeg(b, leg, A, B) {
+    var via = leg.via || [], P = [[A.lat, A.lon]].concat(via.map(function (q) { return [q[0], q[1]]; })).concat([[B.lat, B.lon]]);
+    var at = [A.at != null && !A.e ? A.at : null].concat(via.map(function (q) { return q[3] != null ? q[3] : null; })).concat([B.at != null && !B.e ? B.at : null]);
+    // a point put by hand (e) or the start / goal place: no permit length to compare with, only a very long way round is replaced
+    var secs = b.secs && b.secs.length === P.length - 1 ? b.secs : null, ll = [], ok = [], fixed = 0;
+    function add(q, good) { var l2 = ll[ll.length - 1]; if (l2 && Math.abs(l2[0] - q[0]) < 1e-6 && Math.abs(l2[1] - q[1]) < 1e-6) return; ll.push(q); ok.push(good); }
+    if (secs) {
+      secs.forEach(function (sc, k) {
+        var exp = at[k + 1] > at[k] ? at[k + 1] - at[k] : null, bad = exp != null ? sc.len > exp * 1.35 + 400 : sc.len > H(P[k], P[k + 1]) * 2.5 + 1500;
+        if (bad || !sc.ll || sc.ll.length < 2) { fixed++; add(P[k], false); if (exp != null) refSlice(at[k], at[k + 1]).forEach(function (q) { add(q, false); }); add(P[k + 1], false); }
+        else sc.ll.forEach(function (q) { add(q, true); });
+      });
+    } else b.ll.forEach(function (q) { add(q, true); });
+    var cut = loopCut(ll, ok);
+    ll = cut.ll; ok = cut.ok;
+    var man = (b.man || []).filter(function (mv) {
+      if (Math.abs(mv.deg) > 150 && !permitReturns([mv.lat, mv.lon])) return false;   // a permit route does not turn round
+      for (var k = 0; k < ll.length; k++) if (ok[k] && H([mv.lat, mv.lon], ll[k]) < 25) return true;
+      return false;
+    });
+    return { ll: ll.length >= 2 ? ll : b.ll, man: man, narrow: [], warn: b.warn, len: llDist(ll), fixed: fixed, cuts: cut.n };
+  }
   // the direction a line ends in (its last 30 m)
   function endBrg(ll) {
     if (!ll || ll.length < 2) return null;
@@ -1002,9 +1071,10 @@ function fpDecode(s) {
     return Math.round(KN.bearing({ lat: ll[k][0], lon: ll[k][1] }, { lat: e[0], lon: e[1] }));
   }
   function readHere(r0) {
-    var ll = [], warn = '', man = [], narrow = [], sec = 0, len = 0;
+    var ll = [], warn = '', man = [], narrow = [], sec = 0, len = 0, secs = [];
     r0.sections.forEach(function (sc) {
       var pl = fpDecode(sc.polyline);
+      secs.push({ ll: pl, len: sc.summary && sc.summary.length != null ? sc.summary.length : llDist(pl) });
       (sc.actions || []).forEach(function (ac) {
         if (ac.action === 'depart' || ac.action === 'arrive' || ac.offset == null || !pl[ac.offset]) return;
         var dg = angleAt(pl, ac.offset);
@@ -1021,7 +1091,7 @@ function fpDecode(s) {
       (sc.notices || []).forEach(function (n) { if (n.severity === 'critical' || /violat/i.test(n.code || '')) warn = 'この区間に、車の大きさ・重さの規制にかかる道が含まれている可能性があります'; });
       if (sc.summary) { sec += sc.summary.duration || 0; len += sc.summary.length || 0; }
     });
-    return { ll: ll, warn: warn, man: man, narrow: narrow, len: len || llDist(ll), sec: sec };
+    return { ll: ll, warn: warn, man: man, narrow: narrow, len: len || llDist(ll), sec: sec, secs: secs };
   }
   // how "hard" a line is: turns to check on the swept-path checker, small local roads, extra distance,
   // a size/weight warning from HERE, and places the map data says the vehicle is too tall / heavy for
@@ -1428,7 +1498,8 @@ function fpDecode(s) {
     if (S.L.ref.bringToBack) S.L.ref.eachLayer(function (l) { if (l.bringToBack) l.bringToBack(); });
     var idle = !S.busy && !S.queue.length && !S.legs.some(function (l) { return l.state === 'wait'; });
     if (idle && S.legs.length) {
-      var msg = off.length ? '許可の経路から線が離れている所が ' + off.length + 'か所あります（赤い丸）' : '線は、許可の経路の交差点を全部通っています';
+      var nFix = 0; S.legs.forEach(function (l) { nFix += l.fixed || 0; });
+      var msg = (off.length ? '許可の経路から線が離れている所が ' + off.length + 'か所あります（赤い丸）' : '線は、許可の経路の交差点を全部通っています') + (nFix ? '。道なりに引けなかった ' + nFix + 'か所は、許可の点線をそのまま使いました' : '');
       if (msg !== S.offMsg) { S.offMsg = msg; toast(msg); }
     }
   }
@@ -2143,7 +2214,7 @@ function fpDecode(s) {
       // the direction of the permit road leaving / reaching a chain node (measured 25 m or more away)
       function brgOut(ix) { var j = ix + 1; while (j < chain.length - 1 && cs[j] - cs[ix] < 25) j++; return j < chain.length && j > ix ? Math.round(brgNd(chain[ix], chain[j])) : null; }
       function brgIn(ix) { var j = ix - 1; while (j > 0 && cs[ix] - cs[j] < 25) j--; return j >= 0 && j < ix ? Math.round(brgNd(chain[j], chain[ix])) : null; }
-      pts.forEach(function (q) { q.cOut = brgOut(q.cx); q.cIn = brgIn(q.cx); });
+      pts.forEach(function (q) { q.cOut = brgOut(q.cx); q.cIn = brgIn(q.cx); q.at = Math.round(cs[q.cx]); });
       // hidden via points between two pins: 30 m past each permit intersection, on the road it leaves by, with that direction.
       // the route server has to pass them, so the line cannot leave the permitted roads (the pins stay only at the named intersections)
       for (var pk = 1; pk < pts.length; pk++) {
@@ -2153,13 +2224,13 @@ function fpDecode(s) {
           var turn = bi != null && bo != null && Math.abs(((bo - bi + 540) % 360) - 180) >= 30;   // the permit turns here: always a point just after it
           if (segL < 70 || at - cs[PA.cx] < 80 || cs[PB.cx] - at < 80 || (!turn && at - lastAt < gap)) continue;
           var vf = 30 / segL, v0 = chain[vj], v1 = chain[vj + 1];
-          vias.push([+(v0.lat + (v1.lat - v0.lat) * vf).toFixed(6), +(v0.lon + (v1.lon - v0.lon) * vf).toFixed(6), Math.round(brgNd(v0, v1)), turn ? 1 : 0]); lastAt = at;
+          vias.push([+(v0.lat + (v1.lat - v0.lat) * vf).toFixed(6), +(v0.lon + (v1.lon - v0.lon) * vf).toFixed(6), Math.round(brgNd(v0, v1)), turn ? 1 : 0, Math.round(at)]); lastAt = at;
         }
         if (vias.length > 50) {   // too many for one request: keep every turn, thin the straight ones
           var nT = vias.filter(function (q) { return q[3]; }).length, keepS = Math.max(0, 50 - nT), sIdx = 0, nS = vias.length - nT;
           vias = vias.filter(function (q) { if (q[3]) return true; var k = sIdx++; return keepS > 0 && Math.floor(k * keepS / nS) !== Math.floor((k + 1) * keepS / nS); }).slice(0, 50);
         }
-        vias = vias.map(function (q) { return [q[0], q[1], q[2]]; });
+        vias = vias.map(function (q) { return [q[0], q[1], q[2], q[4]]; });
         PB.via = vias.length ? vias : null; PB.pv = 1;
       }
       pts.forEach(function (q) { delete q.cx; });

@@ -209,7 +209,7 @@ async function api(request, env, url) {
       // 便覧 points the line must pass: "lat,lon" or "lat,lon,course" (the direction of the permit road there)
       const crs = (v) => { const n = parseInt(v, 10); return Number.isFinite(n) ? ';course=' + (((n % 360) + 360) % 360) : ''; };
       const via = String(q.get('via') || '').split(';').map((s) => { const p = s.split(','); const v = ll(p[0] + ',' + p[1]); return v ? v + (p.length > 2 ? crs(p[2]) : '') : null; }).filter(Boolean).slice(0, 60);
-      via.forEach((v) => { h += '&via=' + v + '!passThrough=true'; });
+      via.forEach((v) => { h += '&via=' + v + (q.get('stop') === '1' ? '' : '!passThrough=true'); });   // stop=1: a section per via point, so each stretch can be checked
       if (truck && na && !via.length) h += '&alternatives=' + na;
       const r = await fetch(h);
       return new Response(r.body, { status: r.status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
