@@ -200,6 +200,19 @@ body.navon .leaflet-top,body.navon .leaflet-top.leaflet-left{top:8px}
 body.navon .leaflet-bottom{bottom:0}
 #attrBox,body.navon #attrBox{top:auto;bottom:0;left:auto;right:0}
 }
+/* radio */
+.rdbox{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+.rdbox .btn{width:100%}
+.rdst{font-size:14px;color:var(--sub);margin-top:6px;line-height:1.5}
+.rdst b{color:var(--ink)}
+#rdRow{display:flex;gap:6px;align-items:center;margin:0 0 6px}
+#rdLbl{font-size:13.5px;font-weight:700;color:#1b7a3a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1 1 auto}
+.chip.ptt,.btn.ptt{background:#1b7a3a;border-color:#1b7a3a;color:#fff;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:none}
+.chip.ptt.on,.btn.ptt.on{background:#c4161c;border-color:#c4161c}
+.chip.ptt.dis,.btn.ptt.dis{background:#9aa1ab;border-color:#9aa1ab}
+.chip.mute{border-color:#c4161c;color:#c4161c}
+#rdSpk,.rdspk{font-size:14.5px;font-weight:700;color:#0b4aa2;margin:0 2px 6px}
+.rdbox .ptt{margin-top:8px}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -238,6 +251,13 @@ body.navon .leaflet-bottom{bottom:0}
     <input id="who" type="text" maxlength="30" placeholder="名前・車番（例：久保田 2号車）" autocomplete="off">
     <label class="chk"><input id="shareOn" type="checkbox" checked> GPSで案内しているあいだ、現在地を管理画面に送る</label>
     <a class="fleetlink" href="fleet.html">位置の管理画面・輸送実績を開く →</a>
+    <div class="rdbox" id="rdBox" hidden>
+      <button id="rdJoin" class="btn">📻 無線に入る</button>
+      <div id="rdSt" class="rdst"></div>
+      <div id="rdSpk2" class="rdspk" hidden></div>
+      <button id="rdPtt2" class="btn ptt" hidden>押しているあいだ 全員に話す</button>
+      <button id="rdMic2" class="btn" hidden style="margin-top:8px"></button>
+    </div>
   </div>
   <h3 class="convh">許可証のファイルから <span class="free">プロ版</span></h3>
   <p class="convnote">bin・tks・dfz はルート作成で開いて、<b>地図で確かめてから</b>KMLで保存します（そのままKMLにすると、許可された道からずれることがあるため）。</p>
@@ -311,6 +331,12 @@ body.navon .leaflet-bottom{bottom:0}
   <button id="barTog" class="bartog" aria-label="下の表示をたたむ"></button>
   <div id="road" hidden aria-live="polite"></div>
   <div id="nextLine" hidden role="button" tabindex="0" aria-label="上の案内を出す"></div>
+  <div id="rdSpk" hidden aria-live="polite"></div>
+  <div id="rdRow" hidden>
+    <span id="rdLbl"></span>
+    <button id="rdMic" class="chip" hidden>🎙 オン</button>
+    <button id="rdPtt" class="chip ptt">全員に話す</button>
+  </div>
   <div class="stats">
     <div class="stat"><span>残り</span><b id="remain">–</b></div>
     <div class="stat"><span>速度</span><b id="speed">–</b></div>
@@ -342,6 +368,7 @@ body.navon .leaflet-bottom{bottom:0}
 <input id="file" type="file" hidden>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="radio.js"></script>
 <script>
 (function (root) {
   'use strict';
@@ -1430,6 +1457,7 @@ body.navon .leaflet-bottom{bottom:0}
     try { document.body.classList.toggle('barmin', localStorage.getItem('kmlnavi.barmin') === '1'); } catch (e) {}
     show('fsBtn', fsOK());
     tripStart(kind);
+    try { if (RD && !RD.on && localStorage.getItem('kmlnavi.radio') === '1') RD.start(); } catch (e) {}
     setPanel({ wait: true }); shareStart(kind);
     speak(kind === 'demo' ? 'デモ走行を開始します' : '案内を開始します');
     wake();
@@ -1511,6 +1539,7 @@ body.navon .leaflet-bottom{bottom:0}
     $('remain').textContent = fmt(gr.remain);
     $('speed').textContent = Math.round(spd * 3.6) + ' km/h';
     miniBar();
+    if (RD && RD.on) rdUI();
   }
   /* ---------- smooth camera: 60fps vehicle + map follow (heading-up) ---------- */
   var raf = window.requestAnimationFrame ? window.requestAnimationFrame.bind(window) : function (f) { return setTimeout(function () { f(Date.now()); }, 16); };
@@ -1673,7 +1702,8 @@ body.navon .leaflet-bottom{bottom:0}
     S.miniNext = nl.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
   }
   function miniBar() {
-    $('barMini').innerHTML = '▲ 残り ' + esc($('remain').textContent) + '・' + esc($('speed').textContent) + (S.miniNext ? '<span>' + esc(S.miniNext) + '</span>' : '');
+    var sp = typeof rdSpkText === 'function' ? rdSpkText() : '';
+    $('barMini').innerHTML = (sp ? '<span style="margin:0 8px 0 0">' + esc(sp) + '</span>' : '') + '▲ 残り ' + esc($('remain').textContent) + '・' + esc($('speed').textContent) + (S.miniNext ? '<span>' + esc(S.miniNext) + '</span>' : '');
   }
   function barMin(on) {
     document.body.classList.toggle('barmin', on);
@@ -1742,13 +1772,14 @@ body.navon .leaflet-bottom{bottom:0}
     catch (e) { return 'dtmp' + Date.now().toString(36); }
   }
   function shareInit() {
-    var c = navCode(); show('shareBox', !!S.isOwner);
+    var c = navCode(); show('shareBox', !!S.isOwner); if (S.isOwner) rdInit();
     if (!c || S.isOwner || typeof fetch !== 'function' || !/^https?:$/.test(location.protocol)) return;
     fetch('/api/me', { headers: { 'x-kn-code': c }, cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) {
       if (!j || !j.owner) return;
       S.isOwner = true;
       try { $('who').value = localStorage.getItem('kmlnavi.who') || ''; $('shareOn').checked = localStorage.getItem('kmlnavi.share') !== '0'; } catch (e) {}
       show('shareBox', true);
+      rdInit();
     }).catch(function () {});
   }
   function shareStart(kind) {
@@ -1775,6 +1806,62 @@ body.navon .leaflet-bottom{bottom:0}
   function shareStop() {
     if (!SH.on) return; SH.on = false; show('shareChip', false);
     try { fetch('/api/pos', { method: 'POST', headers: { 'content-type': 'application/json', 'x-kn-code': navCode() }, body: JSON.stringify({ id: devId(), stop: 1 }), keepalive: true }).catch(function () {}); } catch (e) {}
+  }
+
+  /* ---------- radio (無線): everyone (push to talk) + group call; owner-code devices only ---------- */
+  var RD = null;
+  function rdMoving() { return navOn() && S.mode === 'gps' && S.lastFix && (S.lastFix.speed || 0) > 1.5; }
+  function rdInit() {
+    if (RD || !window.KNRadio || !S.isOwner || !/^https?:$/.test(location.protocol)) return;
+    var H = function () { return { 'content-type': 'application/json', 'x-kn-code': navCode() }; };
+    RD = new KNRadio({ dev: devId(), admin: false,
+      name: function () { return (($('who') && $('who').value) || '').trim() || '名前なし'; },
+      post: function (p, b) { return fetch(p, { method: 'POST', headers: H(), body: JSON.stringify(b) }).then(function (r) { return r.json(); }); },
+      get: function (p) { return fetch(p, { headers: H(), cache: 'no-store' }).then(function (r) { return r.json(); }); },
+      canTalkAll: function (src) { return src === 'hw' || src === 'key' || !rdMoving(); },  // earphone / car buttons are hands-free, so they work while driving
+      onChange: rdUI });
+    try { RD.mute = localStorage.getItem('kmlnavi.rdmute') === '1'; } catch (e) {}
+    show('rdBox', true); rdUI();
+  }
+  function rdSpkText() {
+    if (!RD || !RD.on) return '';
+    var by = {}, sp = [];
+    RD.speaking.forEach(function (x) { var k = x.dev || x.name; if (!by[k]) { by[k] = { name: x.name, ch: x.ch }; sp.push(k); } else if (x.ch === 'all') by[k].ch = 'all'; });
+    sp = sp.map(function (k) { return by[k].name + (by[k].ch === 'grp' ? '（班）' : '（全員）'); });
+    if (RD.ptt) sp.unshift('あなた（全員へ）');
+    return sp.length ? '🔊 ' + sp.join('、') : '';
+  }
+  function rdUI() {
+    if (!RD) return;
+    var on = RD.on, ok = RD.on && RD.ready, lbl = RD.label(), grp = ok && RD.role === 'talk';
+    try { localStorage.setItem('kmlnavi.rdmute', RD.mute ? '1' : '0'); } catch (e) {}
+    $('rdJoin').textContent = on ? '📻 無線から出る' : '📻 無線に入る';
+    $('rdSt').innerHTML = on ? '<b>' + esc(lbl) + '</b>' + (ok ? '<br>トランシーバー（全員の声）は自動で聞こえます。' + (grp ? (RD.mute ? '班の通話は今「聞くだけ」です。' : '班の中は押さずに話せます。') : '') +
+      '<br>イヤホン・車のハンドルのボタン：1回押すと全員に話す（ピッ）。話し終わると自動で切れます（ピピッ）。' + (grp ? '2回押しで班の「話す／聞くだけ」を切り替え。' : '') : '') : (RD.err ? esc(RD.err) : '同じオーナーコードの人と管理画面で、声で話せます。');
+    var spk = rdSpkText();
+    $('rdSpk2').textContent = spk; show('rdSpk2', !!spk);
+    show('rdPtt2', ok);
+    show('rdRow', on); $('rdLbl').textContent = '📻 ' + lbl;
+    show('rdMic', grp); show('rdMic2', grp);
+    $('rdMic').textContent = RD.mute ? '👂 聞くだけ' : '🎙 話す'; $('rdMic').classList.toggle('mute', RD.mute);
+    $('rdMic2').textContent = RD.mute ? '👂 班は聞くだけ（押すと話せる）' : '🎙 班で話す（押すと聞くだけ）'; $('rdMic2').classList.toggle('mute', RD.mute);
+    var mv = rdMoving();
+    ['rdPtt', 'rdPtt2'].forEach(function (id) { var b = $(id); b.classList.toggle('on', RD.ptt); b.classList.toggle('dis', !ok || mv); });
+    $('rdPtt').textContent = RD.ptt ? '話しています' : mv ? '停車中に話す' : '全員に話す';
+    $('rdSpk').textContent = spk; show('rdSpk', !!spk);
+    if (RD.ptt && mv && RD.pttSrc === 'screen') RD.pttUp();
+    miniBar();
+  }
+  function rdPttBind(b) {
+    var down = function (e) { e.preventDefault(); if (!RD || !RD.ready) return; if (!RD.pttDown()) toast('走っているあいだは画面のボタンでは話せません。止まってから押すか、イヤホンのボタンを使ってください（聞くのはそのままできます）'); };
+    var up = function () { if (RD) RD.pttUp(); };
+    b.addEventListener('pointerdown', down); b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); b.addEventListener('pointerleave', up);
+    b.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+  }
+  function rdJoin(on) {
+    if (!RD) return;
+    try { localStorage.setItem('kmlnavi.radio', on ? '1' : '0'); } catch (e) {}
+    if (on) RD.start(); else RD.stop();
   }
 
   /* ---------- transport record: when each turn / stop was passed (kept on the device; sent to the fleet page when sharing) ---------- */
@@ -1900,6 +1987,11 @@ body.navon .leaflet-bottom{bottom:0}
     $('barMini').addEventListener('click', function () { barMin(false); });
     $('nextLine').addEventListener('click', function () { S.peekUntil = Date.now() + 8000; if (S.lastPanel) panelPeek(S.lastPanel); });
     $('fsBtn').addEventListener('click', fsToggle);
+    $('rdJoin').addEventListener('click', function () { if (RD) rdJoin(!RD.on); });
+    $('rdMic').addEventListener('click', function () { if (RD) RD.setMute(!RD.mute); });
+    $('rdMic2').addEventListener('click', function () { if (RD) RD.setMute(!RD.mute); });
+    rdPttBind($('rdPtt')); rdPttBind($('rdPtt2'));
+    window.addEventListener('pagehide', function () { if (RD && RD.on) RD.stop(); });
     $('who').addEventListener('input', function () { try { localStorage.setItem('kmlnavi.who', this.value.trim().slice(0, 30)); } catch (e) {} });
     $('shareOn').addEventListener('change', function () { try { localStorage.setItem('kmlnavi.share', this.checked ? '1' : '0'); } catch (e) {} });
     $('resync').addEventListener('click', function () {

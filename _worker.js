@@ -13,6 +13,7 @@
 //   FREE_DAILY         optional, HERE calls per day for free users (default 300)
 //   OWNER_CODE         optional (secret), the owner's own code: always Pro, no payment (same idea as rigvant.com)
 // Optional KV binding KN_KV: counts free HERE calls per day.
+// Radio (無線): REALTIME_APP_ID (text) and REALTIME_APP_TOKEN (secret) from Cloudflare Realtime SFU. /api/rtc relays to the SFU, /api/radio keeps who is on and the groups (D1).
 // Optional D1 binding KN_DB: positions of the devices that use OWNER_CODE and share their location while navigating
 //   (POST /api/pos from app.html, GET /api/fleet for fleet.html; both only with OWNER_CODE). Tables are made on first use.
 
@@ -157,6 +158,7 @@ async function api(request, env, url) {
       return json({ code: await makeCode(env, subId), ...v, customer: undefined, item: undefined });
     }
     if (p === '/api/pos' || p === '/api/fleet' || p === '/api/ev') return fleet(request, env, url);
+    if (p === '/api/rtc' || p === '/api/radio') return radio(request, env, url);
     if (p === '/api/me' && isOwner(env, request.headers.get('x-kn-code'))) return json({ paid: true, plus: true, status: 'owner', owner: true });
     if (p === '/api/me') {
       const subId = await readCode(env, request.headers.get('x-kn-code'));
@@ -350,4 +352,98 @@ async function tripPost(db, b, now) {
     await db.batch([db.prepare('DELETE FROM ev WHERE trip IN (SELECT trip FROM trips WHERE start < ?)').bind(old), db.prepare('DELETE FROM trips WHERE start < ?').bind(old)]);
   }
   return json({ ok: true });
+}
+
+// ---------- radio (無線): relay to Cloudflare Realtime SFU, and who is on / groups (OWNER_CODE only) ----------
+const RTC = 'https://rtc.live.cloudflare.com/v1/apps/';
+const okSess = (v) => /^[A-Za-z0-9_-]{8,80}$/.test(String(v || ''));
+const okTrack = (v) => /^[A-Za-z0-9_-]{1,40}$/.test(String(v || ''));
+let radioReady = false;
+async function radioInit(db) {
+  if (radioReady) return;
+  await db.batch([
+    db.prepare('CREATE TABLE IF NOT EXISTS radio_m (dev TEXT PRIMARY KEY, name TEXT, session TEXT, admin INTEGER, t INTEGER)'),
+    db.prepare('CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT, t INTEGER)')
+  ]);
+  radioReady = true;
+}
+async function radioState(db, now) {
+  const m = await db.prepare('SELECT dev, name, session, admin, t FROM radio_m WHERE t > ? ORDER BY admin DESC, name').bind(now - 60e3).all();
+  const g = await db.prepare("SELECT v, t FROM kv WHERE k = 'groups'").first();
+  let groups = [];
+  try { groups = g && g.v ? JSON.parse(g.v) : []; } catch (e) { groups = []; }
+  return { now, members: m.results || [], groups, rev: g ? g.t : 0 };
+}
+async function radio(request, env, url) {
+  if (!isOwner(env, request.headers.get('x-kn-code'))) return json({ error: 'owner_only' }, 403);
+  const now = Date.now();
+  if (url.pathname === '/api/rtc') {
+    if (!env.REALTIME_APP_ID || !env.REALTIME_APP_TOKEN) return json({ error: 'no_realtime' }, 503);
+    if (request.method !== 'POST') return json({ error: 'post_only' }, 405);
+    let b = {};
+    try { b = await request.json(); } catch (e) { return json({ error: 'bad_json' }, 400); }
+    const base = RTC + encodeURIComponent(env.REALTIME_APP_ID) + '/sessions/';
+    const call = async (method, path, body) => {
+      const r = await fetch(base + path, { method, headers: { authorization: 'Bearer ' + env.REALTIME_APP_TOKEN, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+      let j = {};
+      try { j = await r.json(); } catch (e) { j = { errorCode: 'bad_reply' }; }
+      return json(j, r.ok ? 200 : 502);
+    };
+    if (b.op === 'new') return call('POST', 'new');
+    if (!okSess(b.session)) return json({ error: 'bad_session' }, 400);
+    const sp = encodeURIComponent(b.session);
+    if (b.op === 'tracks') {
+      const q = b.body || {}, tracks = Array.isArray(q.tracks) ? q.tracks.slice(0, 30) : [];
+      const clean = [];
+      for (const t of tracks) {
+        if (t.location === 'local' && okTrack(t.trackName) && t.mid != null) clean.push({ location: 'local', mid: String(t.mid).slice(0, 10), trackName: t.trackName });
+        else if (t.location === 'remote' && okTrack(t.trackName) && okSess(t.sessionId)) clean.push({ location: 'remote', sessionId: t.sessionId, trackName: t.trackName });
+      }
+      if (!clean.length) return json({ error: 'no_tracks' }, 400);
+      const body = { tracks: clean };
+      if (q.sessionDescription && typeof q.sessionDescription.sdp === 'string' && q.sessionDescription.sdp.length < 60000) body.sessionDescription = { type: q.sessionDescription.type === 'answer' ? 'answer' : 'offer', sdp: q.sessionDescription.sdp };
+      return call('POST', sp + '/tracks/new', body);
+    }
+    if (b.op === 'renego') {
+      if (typeof b.sdp !== 'string' || b.sdp.length > 60000) return json({ error: 'bad_sdp' }, 400);
+      return call('PUT', sp + '/renegotiate', { sessionDescription: { type: 'answer', sdp: b.sdp } });
+    }
+    if (b.op === 'close') {
+      const mids = (Array.isArray(b.mids) ? b.mids : []).slice(0, 30).map((m) => ({ mid: String(m).slice(0, 10) }));
+      if (!mids.length) return json({ error: 'no_tracks' }, 400);
+      return call('PUT', sp + '/tracks/close', { tracks: mids, force: true });
+    }
+    return json({ error: 'bad_op' }, 400);
+  }
+  const db = env.KN_DB;
+  if (!db) return json({ error: 'no_db' }, 503);
+  await radioInit(db);
+  if (request.method === 'GET') return json(await radioState(db, now));
+  let b = {};
+  try { b = await request.json(); } catch (e) { return json({ error: 'bad_json' }, 400); }
+  if (b.op === 'hello') {
+    if (!okId(b.dev) || !okSess(b.session)) return json({ error: 'bad_id' }, 400);
+    await db.prepare('INSERT INTO radio_m (dev, name, session, admin, t) VALUES (?, ?, ?, ?, ?) ON CONFLICT(dev) DO UPDATE SET name = excluded.name, session = excluded.session, admin = excluded.admin, t = excluded.t')
+      .bind(String(b.dev), fstr(b.name, 30), String(b.session), b.admin ? 1 : 0, now).run();
+    if (Math.random() < 0.05) await db.prepare('DELETE FROM radio_m WHERE t < ?').bind(now - 86400e3).run();
+    return json(await radioState(db, now));
+  }
+  if (b.op === 'bye') {
+    if (okId(b.dev)) await db.prepare('DELETE FROM radio_m WHERE dev = ?').bind(String(b.dev)).run();
+    return json({ ok: true });
+  }
+  if (b.op === 'groups') {
+    const seen = {}, out = [];
+    (Array.isArray(b.groups) ? b.groups.slice(0, 20) : []).forEach((g, i) => {
+      const mem = [];
+      (Array.isArray(g.members) ? g.members.slice(0, 50) : []).forEach((m) => {
+        if (!okId(m.dev) || seen[m.dev]) return;
+        seen[m.dev] = 1; mem.push({ dev: String(m.dev), name: fstr(m.name, 30), role: m.role === 'talk' ? 'talk' : 'listen' });
+      });
+      out.push({ gid: okTrack(g.gid) ? g.gid : 'g' + (i + 1), name: fstr(g.name, 20) || (i + 1) + '班', members: mem });
+    });
+    await db.prepare("INSERT INTO kv (k, v, t) VALUES ('groups', ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, t = excluded.t").bind(JSON.stringify(out), now).run();
+    return json(await radioState(db, now));
+  }
+  return json({ error: 'bad_op' }, 400);
 }
