@@ -159,6 +159,47 @@ body.routeview #layerBtn{top:calc(12px + var(--safe-t))}
 body.navon .leaflet-top,body.navon .leaflet-top.leaflet-left{top:calc(var(--navh,140px) + 16px)}
 #maperr{left:auto;width:420px}
 }
+/* 12/3: compact panels, peek, collapsible bar, landscape */
+.nav{padding:calc(6px + var(--safe-t)) 12px 8px}
+.navrow{grid-template-columns:56px minmax(0,1fr);gap:10px}
+#arrow{width:56px;height:56px}
+#arrow:not(.zoomed) svg{width:56px;height:56px}
+#dist{font-size:30px}
+#dirText{font-size:18px;margin-top:2px}
+#sub{font-size:13.5px;margin-top:4px}
+.where{margin-top:6px;gap:6px}
+.lanes{margin-top:6px}
+#note{font-size:14.5px;margin-top:6px;padding:3px 8px}
+#resync{min-height:42px;margin-top:8px}
+.nav.peek{display:none}
+.bar{padding:2px 10px calc(8px + var(--safe-b))}
+.bartog{display:block;width:100%;height:20px;border:none;background:none;padding:0;margin:0 0 2px;cursor:pointer}
+.bartog::before{content:"";display:block;width:46px;height:5px;border-radius:3px;background:#b9bfc8;margin:0 auto}
+#road{font-size:14px;margin:0 2px 4px}
+#nextLine{font-size:15px;font-weight:700;margin:0 2px 6px;line-height:1.35;cursor:pointer;color:var(--sign)}
+#nextLine small{font-weight:600;color:var(--sub);margin-left:6px;font-size:13px}
+.stats{gap:14px}
+.stat b{font-size:19px}
+.stat span{font-size:11.5px}
+.barbtns{gap:6px}
+.barbtns .chip{min-height:40px;padding:0 11px;font-size:14px}
+#said{font-size:12px;margin-top:4px;min-height:0}
+#barMini{display:none;width:100%;min-height:40px;border:none;background:none;text-align:left;font-size:15px;font-weight:700;padding:0 2px;color:var(--ink);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#barMini span{color:var(--sign);font-weight:700;margin-left:8px}
+body.barmin .bar>*:not(#barMini){display:none!important}
+body.barmin #barMini{display:block}
+body.barmin .bar{padding-top:4px}
+.fleetlink{display:inline-block;margin-top:8px;font-size:15px;font-weight:700;color:var(--sign)}
+@media (orientation:landscape) and (max-height:560px){
+.nav{left:calc(8px + env(safe-area-inset-left,0px));right:auto;top:8px;width:min(46vw,420px);border-radius:14px;padding-top:8px}
+.bar{left:calc(8px + env(safe-area-inset-left,0px));right:auto;bottom:8px;width:min(46vw,420px);border-radius:14px;padding-bottom:8px;box-shadow:0 8px 28px rgba(0,0,0,.22)}
+#recenter{bottom:calc(12px + var(--safe-b))}
+#compass{bottom:calc(70px + var(--safe-b))}
+#zoom{top:8px}
+body.navon .leaflet-top,body.navon .leaflet-top.leaflet-left{top:8px}
+body.navon .leaflet-bottom{bottom:0}
+#attrBox,body.navon #attrBox{top:auto;bottom:0;left:auto;right:0}
+}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -196,6 +237,7 @@ body.navon .leaflet-top,body.navon .leaflet-top.leaflet-left{top:calc(var(--navh
     <label class="f" for="who">位置の共有（オーナーコードの端末だけ）</label>
     <input id="who" type="text" maxlength="30" placeholder="名前・車番（例：久保田 2号車）" autocomplete="off">
     <label class="chk"><input id="shareOn" type="checkbox" checked> GPSで案内しているあいだ、現在地を管理画面に送る</label>
+    <a class="fleetlink" href="fleet.html">位置の管理画面・輸送実績を開く →</a>
   </div>
   <h3 class="convh">許可証のファイルから <span class="free">プロ版</span></h3>
   <p class="convnote">bin・tks・dfz はルート作成で開いて、<b>地図で確かめてから</b>KMLで保存します（そのままKMLにすると、許可された道からずれることがあるため）。</p>
@@ -266,12 +308,15 @@ body.navon .leaflet-top,body.navon .leaflet-top.leaflet-left{top:calc(var(--navh
 </section>
 
 <section id="bar" class="bar" hidden>
+  <button id="barTog" class="bartog" aria-label="下の表示をたたむ"></button>
   <div id="road" hidden aria-live="polite"></div>
+  <div id="nextLine" hidden role="button" tabindex="0" aria-label="上の案内を出す"></div>
   <div class="stats">
     <div class="stat"><span>残り</span><b id="remain">–</b></div>
     <div class="stat"><span>速度</span><b id="speed">–</b></div>
     <div class="barbtns">
-      <span id="shareChip" class="chip share" hidden>📍共有中</span>
+      <span id="shareChip" class="chip share" hidden title="位置を管理画面に送っています">📍共有</span>
+      <button id="fsBtn" class="chip" hidden aria-label="全画面" title="全画面">⛶</button>
       <button id="muteBtn" class="chip" aria-pressed="false">音声オン</button>
       <button id="endBtn" class="chip end">終了</button>
     </div>
@@ -286,6 +331,7 @@ body.navon .leaflet-top,body.navon .leaflet-top.leaflet-left{top:calc(var(--navh
     <button id="skip" class="chip">次の曲がり角へ</button>
     <button id="detour" class="chip">わざと外れる</button>
   </div>
+  <button id="barMini" aria-label="下の表示を広げる"></button>
 </section>
 
 <div id="zoom" hidden></div>
@@ -1380,6 +1426,10 @@ body.navon .leaflet-top,body.navon .leaflet-top.leaflet-left{top:calc(var(--navh
     routeView(false);
     show('start', false); show('turnsSheet', false); show('editSheet', false);
     show('routeSheet', false); show('nav', true); show('bar', true); show('demoCtl', kind === 'demo'); show('recenter', false);
+    S.peekUntil = Date.now() + 8000;
+    try { document.body.classList.toggle('barmin', localStorage.getItem('kmlnavi.barmin') === '1'); } catch (e) {}
+    show('fsBtn', fsOK());
+    tripStart(kind);
     setPanel({ wait: true }); shareStart(kind);
     speak(kind === 'demo' ? 'デモ走行を開始します' : '案内を開始します');
     wake();
@@ -1390,7 +1440,9 @@ body.navon .leaflet-top,body.navon .leaflet-top.leaflet-left{top:calc(var(--navh
     } else startDemo();
   }
   function stopNav() {
+    tripEnd();
     shareStop();
+    document.body.classList.remove('barmin');
     if (S.watch != null) { navigator.geolocation.clearWatch(S.watch); S.watch = null; }
     if (S.demo) { clearInterval(S.demo.timer); S.demo = null; }
     if ('speechSynthesis' in window) try { speechSynthesis.cancel(); } catch (e) {}
@@ -1423,6 +1475,7 @@ body.navon .leaflet-top,body.navon .leaflet-top.leaflet-left{top:calc(var(--navh
     if (mr.approach) { render(fix, mr, null, spd); return; }
     if (mr.ev === 'join') { S.guide.reset(mr.s); speak('ルートに入りました。案内を始めます'); }
     var gr = S.guide.update(mr.s, spd);
+    tripStep(fix, mr);
     if (mr.ev === 'off') { alarm(); speak('ルートから外れました。安全な場所に止まって、確認してください', true); S.lastAlarm = now; S.lastOffSay = now; }
     else if (mr.ev === 'back') speak('ルートに戻りました', true);
     else if (mr.off) {
@@ -1431,6 +1484,7 @@ body.navon .leaflet-top,body.navon .leaflet-top.leaflet-left{top:calc(var(--navh
     } else gr.say.forEach(function (t) { speak(t); });
     if (!mr.off && !S.arrived && mr.s >= r.total - 40) {
       S.arrived = true; speak('目的地付近です。案内を終了します');
+      var lsg = r.segs[r.segs.length - 1]; tripEv('arrive', { name: (lsg && lsg.end) || '目的地', lat: fix.lat, lon: fix.lon, s: r.total, t: fix.t });
       if (S.mode === 'demo') { setTimeout(stopNav, 2500); }
     }
     render(fix, mr, gr, spd);
@@ -1456,6 +1510,7 @@ body.navon .leaflet-top,body.navon .leaflet-top.leaflet-left{top:calc(var(--navh
     setPanel({ mr: mr, gr: gr });
     $('remain').textContent = fmt(gr.remain);
     $('speed').textContent = Math.round(spd * 3.6) + ' km/h';
+    miniBar();
   }
   /* ---------- smooth camera: 60fps vehicle + map follow (heading-up) ---------- */
   var raf = window.requestAnimationFrame ? window.requestAnimationFrame.bind(window) : function (f) { return setTimeout(function () { f(Date.now()); }, 16); };
@@ -1530,7 +1585,9 @@ body.navon .leaflet-top,body.navon .leaflet-top.leaflet-left{top:calc(var(--navh
       var nb = $('nav').getBoundingClientRect(), bb = $('bar').getBoundingClientRect(), mb = mapEl.getBoundingClientRect();
       var top = $('nav').hidden ? 0 : nb.bottom, bot = $('bar').hidden ? window.innerHeight : bb.top;
       var wb = $('mapWrap').getBoundingClientRect();
-      a.box = { x: wb.left + wb.width / 2, y: top + (bot - top) * 0.72, cx: mb.left + mb.width / 2, cy: mb.top + mb.height / 2 };
+      var side = !$('bar').hidden && bb.width > 0 && bb.width < wb.width * 0.7 && bb.left < wb.left + 40;
+      if (side) { var rx = Math.max(nb.right, bb.right); a.box = { x: rx + (wb.right - rx) / 2, y: wb.top + wb.height * 0.66, cx: mb.left + mb.width / 2, cy: mb.top + mb.height / 2 }; }
+      else a.box = { x: wb.left + wb.width / 2, y: top + (bot - top) * 0.72, cx: mb.left + mb.width / 2, cy: mb.top + mb.height / 2 };
       a.tBox = now;
     }
     var ll = [lat, lon];
@@ -1600,7 +1657,38 @@ body.navon .leaflet-top,body.navon .leaflet-top.leaflet-left{top:calc(var(--navh
     var tip = [ex + hx * 14, ey + hy * 14], l = [ex + px * 14, ey + py * 14], rr = [ex - px * 14, ey - py * 14];
     return '<svg viewBox="0 0 100 100" width="' + size + '" height="' + size + '" aria-hidden="true"><path d="M50 92 L50 48 L' + ex.toFixed(1) + ' ' + ey.toFixed(1) + '" fill="none" stroke="' + color + '" stroke-width="12" stroke-linejoin="round" stroke-linecap="round"/><path d="M' + tip.join(' ') + ' L' + l.join(' ') + ' L' + rr.join(' ') + ' Z" fill="' + color + '"/></svg>';
   }
-  function setPanel(o) {
+  function setPanel(o) { setPanel0(o); S.lastPanel = o; panelPeek(o); }
+  function panelPeek(o) {
+    var vis = true, nl = '';
+    if (o && !o.wait && o.mr && !o.mr.off && o.gr) {
+      var gr = o.gr, n = gr.next, sd = animS();
+      var dd = n ? (sd != null ? S.turns[n.idx].s - sd : n.dist) : null;
+      var near = (n && dd <= 300) || (!n && gr.remain <= 300) || (gr.stop && gr.toStop <= 300 && gr.toStop > -30);
+      vis = !!near || Date.now() < (S.peekUntil || 0);
+      if (n) { var w = tinfo(n.idx); nl = '次：' + fmt(Math.max(0, dd)) + '先 ' + word(n.dir) + (w.name ? '<small>' + esc(w.name) + '</small>' : ''); }
+      else nl = '目的地まで ' + fmt(gr.remain);
+    }
+    $('nav').classList.toggle('peek', !vis);
+    $('nextLine').innerHTML = nl; show('nextLine', !vis && !!nl);
+    S.miniNext = nl.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+  function miniBar() {
+    $('barMini').innerHTML = '▲ 残り ' + esc($('remain').textContent) + '・' + esc($('speed').textContent) + (S.miniNext ? '<span>' + esc(S.miniNext) + '</span>' : '');
+  }
+  function barMin(on) {
+    document.body.classList.toggle('barmin', on);
+    try { localStorage.setItem('kmlnavi.barmin', on ? '1' : '0'); } catch (e) {}
+    miniBar();
+  }
+  function fsOK() { var e = document.documentElement; return !!((e.requestFullscreen || e.webkitRequestFullscreen) && (document.fullscreenEnabled || document.webkitFullscreenEnabled)); }
+  function fsToggle() {
+    var d = document, e = d.documentElement;
+    try {
+      if (d.fullscreenElement || d.webkitFullscreenElement) (d.exitFullscreen || d.webkitExitFullscreen).call(d);
+      else { var pr = (e.requestFullscreen || e.webkitRequestFullscreen).call(e); if (pr && pr.catch) pr.catch(function () {}); }
+    } catch (x) {}
+  }
+  function setPanel0(o) {
     var nav = $('nav');
     if (o.wait) {
       nav.className = 'nav wait';
@@ -1664,16 +1752,20 @@ body.navon .leaflet-top,body.navon .leaflet-top.leaflet-left{top:calc(var(--navh
     }).catch(function () {});
   }
   function shareStart(kind) {
-    SH.on = kind === 'gps' && !!S.isOwner && $('shareOn').checked; SH.last = 0; SH.lastP = null; SH.denied = false; SH.busy = false;
+    SH.on = kind === 'gps' && !!S.isOwner && $('shareOn').checked; SH.last = 0; SH.lastP = null; SH.denied = false; SH.busy = false; SH.lastOff = false;
     show('shareChip', SH.on);
+    tripSend();
   }
   function sharePush(fix, mr, gr) {
     if (!SH.on || SH.busy || SH.denied || !fix) return;
-    var now = Date.now(), moved = SH.lastP ? KN.hav(SH.lastP, fix) : 1e9;
-    if (now - SH.last < 20000 && !(moved > 300 && now - SH.last > 5000)) return;
+    var now = Date.now(), moved = SH.lastP ? KN.hav(SH.lastP, fix) : 1e9, offNow = !!(mr && mr.off);
+    tripSend();
+    var due = (now - SH.last >= 20000 && moved >= 15) || now - SH.last >= 60000 || (moved > 300 && now - SH.last > 5000) || (offNow !== SH.lastOff && now - SH.last > 3000);
+    if (!due) return;
+    SH.lastOff = offNow;
     SH.last = now; SH.lastP = { lat: fix.lat, lon: fix.lon }; SH.busy = true;
     var body = { id: devId(), name: ($('who').value || '').trim(), lat: fix.lat, lon: fix.lon, spd: fix.speed || 0, hd: fix.heading, acc: fix.acc,
-      route: S.route ? S.route.name : '', off: !!(mr && mr.off), remain: gr ? gr.remain : null };
+      route: S.route ? S.route.name : '', off: !!(mr && mr.off), remain: gr ? gr.remain : null, trip: TR ? TR.id : '' };
     fetch('/api/pos', { method: 'POST', headers: { 'content-type': 'application/json', 'x-kn-code': navCode() }, body: JSON.stringify(body), keepalive: true })
       .then(function (r) {
         SH.busy = false;
@@ -1683,6 +1775,73 @@ body.navon .leaflet-top,body.navon .leaflet-top.leaflet-left{top:calc(var(--navh
   function shareStop() {
     if (!SH.on) return; SH.on = false; show('shareChip', false);
     try { fetch('/api/pos', { method: 'POST', headers: { 'content-type': 'application/json', 'x-kn-code': navCode() }, body: JSON.stringify({ id: devId(), stop: 1 }), keepalive: true }).catch(function () {}); } catch (e) {}
+  }
+
+  /* ---------- transport record: when each turn / stop was passed (kept on the device; sent to the fleet page when sharing) ---------- */
+  var TR = null;
+  function tripStart(kind) {
+    TR = null;
+    if (kind !== 'gps' || !S.route) return;
+    TR = { id: devId() + '-' + Date.now().toString(36), route: S.route.name || '', who: (($('who') && $('who').value) || '').trim().slice(0, 30),
+      start: Date.now(), end: null, total: Math.round(S.route.total), ev: [], seq: 0, tk: null, tseg: null, q: [], sent: false, busy: false, joined: false };
+  }
+  function tripEv(kind, o) {
+    if (!TR) return;
+    var e = { seq: ++TR.seq, kind: kind, name: String(o.name || '').slice(0, 40), dir: o.dir || '', lat: o.lat != null ? +(+o.lat).toFixed(6) : null, lon: o.lon != null ? +(+o.lon).toFixed(6) : null,
+      s: o.s != null ? Math.round(o.s) : null, t: o.t || Date.now() };
+    TR.ev.push(e); TR.q.push(e); tripSave(); tripSend();
+  }
+  function tripStep(fix, mr) {
+    if (!TR) return;
+    var g = S.guide, r = S.route, now = fix.t || Date.now();
+    if (mr.ev === 'join') {
+      TR.tk = g.k; TR.tseg = g.seg; S.peekUntil = Date.now() + 6000;
+      if (!TR.joined) { TR.joined = true; tripEv('start', { name: '出発', lat: fix.lat, lon: fix.lon, s: mr.s, t: now }); }
+    }
+    if (TR.tk == null) return;
+    while (TR.tk < g.k && TR.tk < S.turns.length) {
+      var t = S.turns[TR.tk], w = tinfo(TR.tk);
+      tripEv('turn', { name: w.name, dir: word(t.dir), lat: t.lat, lon: t.lon, s: t.s, t: now });
+      TR.tk++;
+    }
+    while (TR.tseg < g.seg) { var sg = r.segs[TR.tseg]; if (sg && sg.end) tripEv('stop', { name: sg.end, lat: fix.lat, lon: fix.lon, s: sg.endS, t: now }); TR.tseg++; }
+    if (mr.ev === 'off') tripEv('off', { name: 'ルートから外れた', lat: fix.lat, lon: fix.lon, s: mr.s, t: now });
+    else if (mr.ev === 'back') tripEv('back', { name: 'ルートに戻った', lat: fix.lat, lon: fix.lon, s: mr.s, t: now });
+  }
+  function tripSave() {
+    if (!TR) return;
+    try {
+      var all = JSON.parse(localStorage.getItem('kmlnavi.trips') || '[]') || [];
+      all = all.filter(function (x) { return x.id !== TR.id; });
+      all.unshift({ id: TR.id, route: TR.route, who: TR.who, start: TR.start, end: TR.end, total: TR.total, ev: TR.ev });
+      localStorage.setItem('kmlnavi.trips', JSON.stringify(all.slice(0, 30)));
+    } catch (e) {}
+  }
+  function routePts() {
+    var sp = KN.simplify(S.route, 4), step = Math.max(1, Math.ceil(sp.length / 900)), out = [];
+    for (var i = 0; i < sp.length; i += step) out.push([+sp[i].lat.toFixed(6), +sp[i].lon.toFixed(6)]);
+    var L = sp[sp.length - 1]; out.push([+L.lat.toFixed(6), +L.lon.toFixed(6)]);
+    return out;
+  }
+  function tripSend() {
+    var tr = TR;
+    if (!tr || !SH.on || SH.denied || tr.busy || (tr.sent && !tr.q.length) || typeof fetch !== 'function') return;
+    var batch = tr.q.slice(0, 40), body = { trip: tr.id, dev: devId(), name: tr.who, route: tr.route, start: tr.start, end: tr.end, total: tr.total, ev: batch };
+    if (!tr.sent) body.pts = routePts();
+    tr.busy = true;
+    fetch('/api/ev', { method: 'POST', headers: { 'content-type': 'application/json', 'x-kn-code': navCode() }, body: JSON.stringify(body), keepalive: !body.pts })
+      .then(function (r) {
+        tr.busy = false;
+        if (r.ok) { tr.sent = true; tr.q.splice(0, batch.length); if (tr.q.length) setTimeout(tripSend, 400); }
+      }, function () { tr.busy = false; });
+  }
+  function tripEnd() {
+    if (!TR) return;
+    if (!S.arrived && TR.joined) { var f = S.lastFix; tripEv('end', { name: '案内を終了', lat: f && f.lat, lon: f && f.lon, s: S.matcher && S.matcher.s, t: Date.now() }); }
+    TR.end = Date.now(); tripSave();
+    if (TR.busy) { var tr = TR; setTimeout(function () { TR = tr; tripSend(); TR = null; }, 1500); }
+    else tripSend();
+    TR = null;
   }
 
   /* ---------- demo ---------- */
@@ -1737,6 +1896,10 @@ body.navon .leaflet-top,body.navon .leaflet-top.leaflet-left{top:calc(var(--navh
       if (!S.follow) { S.follow = true; show('recenter', false); }
     });
     $('layerBtn').addEventListener('click', nextTiles);
+    $('barTog').addEventListener('click', function () { barMin(true); });
+    $('barMini').addEventListener('click', function () { barMin(false); });
+    $('nextLine').addEventListener('click', function () { S.peekUntil = Date.now() + 8000; if (S.lastPanel) panelPeek(S.lastPanel); });
+    $('fsBtn').addEventListener('click', fsToggle);
     $('who').addEventListener('input', function () { try { localStorage.setItem('kmlnavi.who', this.value.trim().slice(0, 30)); } catch (e) {} });
     $('shareOn').addEventListener('change', function () { try { localStorage.setItem('kmlnavi.share', this.checked ? '1' : '0'); } catch (e) {} });
     $('resync').addEventListener('click', function () {

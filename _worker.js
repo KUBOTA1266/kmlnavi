@@ -156,7 +156,7 @@ async function api(request, env, url) {
       const v = await subInfo(env, subId, true);
       return json({ code: await makeCode(env, subId), ...v, customer: undefined, item: undefined });
     }
-    if (p === '/api/pos' || p === '/api/fleet') return fleet(request, env, url);
+    if (p === '/api/pos' || p === '/api/fleet' || p === '/api/ev') return fleet(request, env, url);
     if (p === '/api/me' && isOwner(env, request.headers.get('x-kn-code'))) return json({ paid: true, plus: true, status: 'owner', owner: true });
     if (p === '/api/me') {
       const subId = await readCode(env, request.headers.get('x-kn-code'));
@@ -247,51 +247,107 @@ export default {
   }
 };
 
-// ---------- fleet: where the owner's devices are (only with OWNER_CODE; D1 binding KN_DB) ----------
+// ---------- fleet: where the owner's devices are, and their transport records (only with OWNER_CODE; D1 binding KN_DB) ----------
+// tables: pos (latest position per device), trail (positions, 31 days), trips + ev (route, and when each turn/stop was passed, 1 year)
 let fleetReady = false;
 async function fleetInit(db) {
   if (fleetReady) return;
   await db.batch([
     db.prepare('CREATE TABLE IF NOT EXISTS pos (id TEXT PRIMARY KEY, name TEXT, lat REAL, lon REAL, spd REAL, hd REAL, acc REAL, route TEXT, off INTEGER, remain REAL, nav INTEGER, t INTEGER)'),
     db.prepare('CREATE TABLE IF NOT EXISTS trail (id TEXT, lat REAL, lon REAL, off INTEGER, t INTEGER)'),
-    db.prepare('CREATE INDEX IF NOT EXISTS trail_id_t ON trail (id, t)')
+    db.prepare('CREATE INDEX IF NOT EXISTS trail_id_t ON trail (id, t)'),
+    db.prepare('CREATE TABLE IF NOT EXISTS trips (trip TEXT PRIMARY KEY, dev TEXT, name TEXT, route TEXT, start INTEGER, end INTEGER, total REAL, pts TEXT, t INTEGER)'),
+    db.prepare('CREATE INDEX IF NOT EXISTS trips_start ON trips (start)'),
+    db.prepare('CREATE TABLE IF NOT EXISTS ev (trip TEXT, seq INTEGER, kind TEXT, name TEXT, dir TEXT, lat REAL, lon REAL, s REAL, t INTEGER, PRIMARY KEY (trip, seq))')
   ]);
+  try { await db.prepare('ALTER TABLE pos ADD COLUMN trip TEXT').run(); } catch (e) { /* already there */ }
   fleetReady = true;
 }
+const fnum = (v, lo, hi) => { v = Number(v); return isFinite(v) && v >= lo && v <= hi ? v : null; };
+const fstr = (v, n) => String(v == null ? '' : v).slice(0, n);
+const okId = (v) => /^[A-Za-z0-9_-]{8,60}$/.test(String(v || ''));
 async function fleet(request, env, url) {
   if (!isOwner(env, request.headers.get('x-kn-code'))) return json({ error: 'owner_only' }, 403);
   const db = env.KN_DB;
   if (!db) return json({ error: 'no_db' }, 503);
   await fleetInit(db);
-  const now = Date.now();
-  if (url.pathname === '/api/pos') {
+  const now = Date.now(), path = url.pathname;
+  if (path === '/api/pos' || path === '/api/ev') {
     if (request.method !== 'POST') return json({ error: 'post_only' }, 405);
     let b = {};
     try { b = await request.json(); } catch (e) { return json({ error: 'bad_json' }, 400); }
+    if (path === '/api/ev') return tripPost(db, b, now);
     const id = String(b.id || '');
-    if (!/^[A-Za-z0-9_-]{8,40}$/.test(id)) return json({ error: 'bad_id' }, 400);
+    if (!okId(id)) return json({ error: 'bad_id' }, 400);
     if (b.stop) { await db.prepare('UPDATE pos SET nav = 0, t = ? WHERE id = ?').bind(now, id).run(); return json({ ok: true }); }
-    const num = (v, lo, hi) => { v = Number(v); return isFinite(v) && v >= lo && v <= hi ? v : null; };
-    const lat = num(b.lat, -90, 90), lon = num(b.lon, -180, 180);
+    const lat = fnum(b.lat, -90, 90), lon = fnum(b.lon, -180, 180);
     if (lat == null || lon == null) return json({ error: 'bad_pos' }, 400);
-    const name = String(b.name || '').slice(0, 30), route = String(b.route || '').slice(0, 60), off = b.off ? 1 : 0;
+    const off = b.off ? 1 : 0, trip = okId(b.trip) ? String(b.trip) : null;
     await db.batch([
-      db.prepare('INSERT INTO pos (id, name, lat, lon, spd, hd, acc, route, off, remain, nav, t) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?) ' +
-        'ON CONFLICT(id) DO UPDATE SET name = excluded.name, lat = excluded.lat, lon = excluded.lon, spd = excluded.spd, hd = excluded.hd, acc = excluded.acc, route = excluded.route, off = excluded.off, remain = excluded.remain, nav = 1, t = excluded.t')
-        .bind(id, name, lat, lon, num(b.spd, 0, 100), num(b.hd, 0, 360), num(b.acc, 0, 10000), route, off, num(b.remain, 0, 1e7), now),
+      db.prepare('INSERT INTO pos (id, name, lat, lon, spd, hd, acc, route, off, remain, nav, t, trip) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?) ' +
+        'ON CONFLICT(id) DO UPDATE SET name = excluded.name, lat = excluded.lat, lon = excluded.lon, spd = excluded.spd, hd = excluded.hd, acc = excluded.acc, route = excluded.route, off = excluded.off, remain = excluded.remain, nav = 1, t = excluded.t, trip = excluded.trip')
+        .bind(id, fstr(b.name, 30), lat, lon, fnum(b.spd, 0, 100), fnum(b.hd, 0, 360), fnum(b.acc, 0, 10000), fstr(b.route, 60), off, fnum(b.remain, 0, 1e7), now, trip),
       db.prepare('INSERT INTO trail (id, lat, lon, off, t) VALUES (?, ?, ?, ?, ?)').bind(id, lat, lon, off, now)
     ]);
-    if (Math.random() < 0.01) await db.batch([   // keep 2 days
-      db.prepare('DELETE FROM trail WHERE t < ?').bind(now - 2 * 86400e3),
-      db.prepare('DELETE FROM pos WHERE t < ?').bind(now - 2 * 86400e3)
+    if (Math.random() < 0.02) await db.batch([
+      db.prepare('DELETE FROM trail WHERE id = ? AND t < ?').bind(id, now - 31 * 86400e3),
+      db.prepare('DELETE FROM pos WHERE t < ?').bind(now - 7 * 86400e3)
     ]);
     return json({ ok: true });
   }
-  const tid = url.searchParams.get('trail');
-  if (tid) {
-    const r = await db.prepare('SELECT lat, lon, off, t FROM trail WHERE id = ? AND t > ? ORDER BY t').bind(tid, now - 12 * 3600e3).all();
+  const q = url.searchParams;
+  if (q.get('route')) {
+    const r = await db.prepare('SELECT trip, pts FROM trips WHERE trip = ?').bind(q.get('route')).first();
+    return json({ trip: q.get('route'), pts: r && r.pts ? JSON.parse(r.pts) : [] });
+  }
+  if (q.get('trail')) {
+    const since = Number(q.get('since')) || now - 12 * 3600e3, until = Number(q.get('until')) || now;
+    const r = await db.prepare('SELECT lat, lon, off, t FROM trail WHERE id = ? AND t >= ? AND t <= ? ORDER BY t').bind(q.get('trail'), since, until).all();
     return json({ now, trail: r.results || [] });
+  }
+  if (q.get('trips')) {
+    const days = Math.min(400, Math.max(1, Number(q.get('trips')) || 60));
+    const r = await db.prepare('SELECT trip, dev, name, route, start, end, total, (SELECT COUNT(*) FROM ev WHERE ev.trip = trips.trip AND kind = \'turn\') AS turns FROM trips WHERE start > ? ORDER BY start DESC LIMIT 300').bind(now - days * 86400e3).all();
+    return json({ now, trips: r.results || [] });
+  }
+  if (q.get('trip')) {
+    const id = q.get('trip');
+    const t = await db.prepare('SELECT * FROM trips WHERE trip = ?').bind(id).first();
+    if (!t) return json({ error: 'not_found' }, 404);
+    const e = await db.prepare('SELECT seq, kind, name, dir, lat, lon, s, t FROM ev WHERE trip = ? ORDER BY seq').bind(id).all();
+    const until = (t.end || now) + 120e3, since = t.start - 60e3;
+    const tr = await db.prepare('SELECT lat, lon, off, t FROM trail WHERE id = ? AND t >= ? AND t <= ? ORDER BY t').bind(t.dev, since, until).all();
+    return json({ now, trip: Object.assign({}, t, { pts: t.pts ? JSON.parse(t.pts) : [] }), ev: e.results || [], trail: tr.results || [] });
+  }
+  if (q.get('deltrip') && request.method === 'POST') {
+    await db.batch([db.prepare('DELETE FROM ev WHERE trip = ?').bind(q.get('deltrip')), db.prepare('DELETE FROM trips WHERE trip = ?').bind(q.get('deltrip'))]);
+    return json({ ok: true });
   }
   const r = await db.prepare('SELECT * FROM pos WHERE t > ? ORDER BY t DESC').bind(now - 24 * 3600e3).all();
   return json({ now, cars: r.results || [] });
+}
+async function tripPost(db, b, now) {
+  const trip = String(b.trip || ''), dev = String(b.dev || '');
+  if (!okId(trip) || !okId(dev)) return json({ error: 'bad_id' }, 400);
+  const clampT = (t) => { t = Number(t); return isFinite(t) && Math.abs(t - now) < 3 * 86400e3 ? Math.round(t) : now; };
+  const st = [];
+  let pts = null;
+  if (Array.isArray(b.pts)) pts = JSON.stringify(b.pts.slice(0, 2000).map((p) => [fnum(p && p[0], -90, 90), fnum(p && p[1], -180, 180)]).filter((p) => p[0] != null && p[1] != null));
+  st.push(db.prepare('INSERT INTO trips (trip, dev, name, route, start, end, total, pts, t) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ' +
+    'ON CONFLICT(trip) DO UPDATE SET name = excluded.name, route = excluded.route, end = COALESCE(excluded.end, trips.end), total = excluded.total, pts = COALESCE(excluded.pts, trips.pts), t = excluded.t')
+    .bind(trip, dev, fstr(b.name, 30), fstr(b.route, 60), clampT(b.start), b.end ? clampT(b.end) : null, fnum(b.total, 0, 1e7), pts, now));
+  (Array.isArray(b.ev) ? b.ev.slice(0, 60) : []).forEach((e) => {
+    const seq = Math.round(Number(e && e.seq));
+    if (!isFinite(seq) || seq < 1) return;
+    const kind = ['start', 'turn', 'stop', 'off', 'back', 'arrive', 'end'].indexOf(e.kind) >= 0 ? e.kind : 'note';
+    st.push(db.prepare('INSERT OR REPLACE INTO ev (trip, seq, kind, name, dir, lat, lon, s, t) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(trip, seq, kind, fstr(e.name, 40), fstr(e.dir, 10), fnum(e.lat, -90, 90), fnum(e.lon, -180, 180), fnum(e.s, -1e4, 1e7), clampT(e.t)));
+    if (kind === 'arrive' || kind === 'end') st.push(db.prepare('UPDATE trips SET end = ? WHERE trip = ?').bind(clampT(e.t), trip));
+  });
+  await db.batch(st);
+  if (Math.random() < 0.01) {
+    const old = now - 400 * 86400e3;
+    await db.batch([db.prepare('DELETE FROM ev WHERE trip IN (SELECT trip FROM trips WHERE start < ?)').bind(old), db.prepare('DELETE FROM trips WHERE start < ?').bind(old)]);
+  }
+  return json({ ok: true });
 }

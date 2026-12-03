@@ -5,144 +5,515 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="theme-color" content="#0b4aa2">
-<title>KMLナビ 位置の管理画面</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="KMLナビ管理">
+<title>KMLナビ 管理画面</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
-:root{--sign:#0b4aa2;--ink:#111318;--sub:#4b5260;--line:#d9dde3;--ok:#1b7a3a;--ng:#c4161c;--old:#8f97a3;--safe-t:env(safe-area-inset-top,0px);--safe-b:env(safe-area-inset-bottom,0px)}
+:root{--sign:#0b4aa2;--ink:#111318;--sub:#4b5260;--line:#d9dde3;--ok:#1b7a3a;--ng:#c4161c;--old:#8f97a3;--safe-t:env(safe-area-inset-top,0px);--safe-b:env(safe-area-inset-bottom,0px);--safe-l:env(safe-area-inset-left,0px);--hdr:48px}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP","Yu Gothic",Meiryo,sans-serif;color:var(--ink);background:#e9ecef}
+button{font:inherit;color:inherit}
 #map{position:fixed;inset:0}
-header{position:fixed;left:0;right:0;top:0;z-index:1000;background:var(--sign);color:#fff;padding:calc(8px + var(--safe-t)) 14px 8px;display:flex;align-items:center;gap:10px}
-header b{font-size:17px}
-header small{margin-left:auto;font-size:12.5px;opacity:.9;white-space:nowrap}
-#list{position:fixed;left:0;right:0;bottom:0;z-index:1000;background:#fff;border-radius:16px 16px 0 0;box-shadow:0 -6px 20px rgba(0,0,0,.18);max-height:42dvh;overflow:auto;padding:8px 10px calc(10px + var(--safe-b))}
-@media (min-width:900px){#list{left:16px;right:auto;bottom:16px;top:72px;width:380px;max-height:none;border-radius:16px}}
-.car{display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:10px;align-items:center;width:100%;padding:10px 6px;border:none;border-bottom:1px solid var(--line);background:none;text-align:left;font:inherit;color:inherit;cursor:pointer}
+header{position:fixed;left:0;right:0;top:0;z-index:1000;background:var(--sign);color:#fff;padding:calc(6px + var(--safe-t)) 10px 6px calc(10px + var(--safe-l));display:flex;align-items:center;gap:8px;min-height:var(--hdr)}
+header b{font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#upd{font-size:12px;opacity:.85;white-space:nowrap}
+.hb{margin-left:auto;display:flex;gap:6px}
+.hbtn{min-height:36px;padding:0 10px;border-radius:9px;border:1.5px solid rgba(255,255,255,.75);background:transparent;color:#fff;font-size:13.5px;font-weight:700;white-space:nowrap;cursor:pointer}
+.hbtn.on{background:#fff;color:var(--sign);border-color:#fff}
+#list{position:fixed;left:0;right:0;bottom:0;z-index:1000;background:#fff;border-radius:16px 16px 0 0;box-shadow:0 -6px 20px rgba(0,0,0,.18);max-height:40dvh;display:flex;flex-direction:column;padding:0 10px calc(8px + var(--safe-b))}
+.handle{flex:none;display:flex;align-items:center;gap:8px;width:100%;min-height:40px;border:none;background:none;padding:4px 2px;cursor:pointer;text-align:left}
+.handle::before{content:"";width:40px;height:5px;border-radius:3px;background:#b9bfc8;flex:none}
+.handle span{font-size:14px;font-weight:700}
+.handle small{margin-left:auto;font-size:12.5px;color:var(--sub);font-weight:600}
+#cars{overflow:auto;flex:1 1 auto}
+body.lmin #cars{display:none}
+.car{display:grid;grid-template-columns:14px minmax(0,1fr) auto;gap:10px;align-items:center;width:100%;padding:7px 6px;border:none;border-bottom:1px solid var(--line);background:none;text-align:left;cursor:pointer;border-radius:8px}
 .car:last-child{border-bottom:none}
-.dot{width:14px;height:14px;border-radius:50%;background:var(--ok)}
-.dot.ng{background:var(--ng)}.dot.old{background:var(--old)}
-.car b{display:block;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.car.sel{background:#eef3fb}
+.dot{width:14px;height:14px;border-radius:50%}
+.car b{display:block;font-size:15.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .car small{display:block;font-size:12.5px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.car .r{text-align:right;font-size:13px;color:var(--sub);white-space:nowrap}
-.car .r b{font-size:16px;color:var(--ink)}
+.car .r{text-align:right;font-size:12.5px;color:var(--sub);white-space:nowrap}
+.car .r b{font-size:15.5px;color:var(--ink)}
 .st{font-weight:700}.st.ng{color:var(--ng)}.st.old{color:var(--old)}.st.ok{color:var(--ok)}
-.empty{padding:14px 8px;color:var(--sub);font-size:14px;line-height:1.6}
-.gate{position:fixed;inset:0;z-index:2000;background:rgba(17,19,24,.55);display:flex;align-items:center;justify-content:center;padding:20px}
-.gate form{background:#fff;border-radius:16px;padding:20px;max-width:380px;width:100%}
+.empty{padding:10px 6px;color:var(--sub);font-size:14px;line-height:1.6}
+.fab{position:fixed;right:calc(10px + env(safe-area-inset-right,0px));z-index:1001;min-height:44px;padding:0 14px;border-radius:22px;border:none;background:#fff;box-shadow:0 3px 12px rgba(0,0,0,.25);font-weight:700;font-size:14.5px;cursor:pointer}
+#followBtn{bottom:calc(var(--lh,120px) + 12px);background:var(--sign);color:#fff}
+#followBtn.on{background:#fff;color:var(--sign)}
+#meBtn{bottom:calc(var(--lh,120px) + 64px)}
+#layerBtn{top:calc(var(--hdr) + 10px + var(--safe-t))}
+.carm,.mem{background:none;border:none}
+.carm .lbl,.mem .lbl{position:absolute;left:50%;top:40px;transform:translateX(-50%);background:#fff;border:1.5px solid var(--ink);border-radius:6px;padding:1px 6px;font-size:12.5px;font-weight:700;white-space:nowrap;color:var(--ink)}
+.mem .lbl{top:30px;border-color:#0e7a4a;color:#0e7a4a}
+.leaflet-control-attribution{font-size:10px}
+.leaflet-top{top:calc(var(--hdr) + var(--safe-t))}
+.gate,.sheet{position:fixed;inset:0;z-index:2000;background:rgba(17,19,24,.55);display:flex;align-items:center;justify-content:center;padding:16px}
+.gate form,.sheet .box{background:#fff;border-radius:16px;padding:18px;max-width:420px;width:100%}
+.sheet .box{max-width:760px;max-height:calc(100dvh - 32px);display:flex;flex-direction:column;padding:0}
+.box .bh{display:flex;align-items:center;gap:8px;padding:14px 16px 10px;border-bottom:1px solid var(--line)}
+.box .bh h2{margin:0;font-size:18px}
+.box .bh button{margin-left:auto}
+.box .bb{overflow:auto;padding:12px 16px 16px}
 .gate h2{margin:0 0 8px;font-size:19px}
 .gate p{margin:0 0 12px;color:var(--sub);font-size:14px;line-height:1.6}
-.gate input{width:100%;min-height:48px;border-radius:10px;border:1.5px solid var(--line);font-size:16px;padding:0 12px}
-.gate button{margin-top:12px;width:100%;min-height:50px;border:none;border-radius:12px;background:var(--sign);color:#fff;font-size:17px;font-weight:700}
-.gate .err{color:var(--ng);font-size:13.5px;min-height:18px;margin-top:8px}
-.carm{background:none;border:none}
-.carm .lbl{position:absolute;left:50%;top:40px;transform:translateX(-50%);background:#fff;border:1.5px solid var(--ink);border-radius:6px;padding:1px 6px;font-size:12.5px;font-weight:700;white-space:nowrap;color:var(--ink)}
-.leaflet-control-attribution{font-size:10px}
-.leaflet-top{top:calc(48px + var(--safe-t))}
+input[type=text],input[type=password]{width:100%;min-height:46px;border-radius:10px;border:1.5px solid var(--line);font-size:16px;padding:0 12px}
+.btn{min-height:46px;padding:0 16px;border-radius:12px;border:1.5px solid var(--line);background:#fff;font-size:15px;font-weight:700;cursor:pointer}
+.btn.primary{background:var(--sign);border-color:var(--sign);color:#fff}
+.gate .btn{margin-top:12px;width:100%;min-height:50px;font-size:17px}
+.err{color:var(--ng);font-size:13.5px;min-height:18px;margin-top:8px}
+.rep label{display:block;font-size:13px;color:var(--sub);margin:10px 0 4px}
+.rep .row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.rep .chk{display:flex;gap:8px;align-items:center;font-size:14px;color:var(--ink);margin-top:10px}
+.rep .chk input{width:20px;height:20px}
+.trip{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;padding:10px 4px;border-bottom:1px solid var(--line)}
+.trip b{display:block;font-size:15px}
+.trip small{display:block;font-size:12.5px;color:var(--sub);line-height:1.5}
+.trip .tb{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.trip .btn{min-height:40px;padding:0 12px;font-size:14px}
+.tag{display:inline-block;font-size:11.5px;font-weight:700;border-radius:6px;padding:1px 6px;margin-left:6px;background:#e7f4ec;color:var(--ok)}
+.tag.run{background:#fff3d6;color:#8a5a00}
+.dayh{font-size:13px;font-weight:700;color:var(--sub);margin:14px 4px 2px}
+.dayh:first-child{margin-top:2px}
+#busy{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:3000;background:rgba(17,19,24,.88);color:#fff;border-radius:14px;padding:16px 20px;font-size:15px;font-weight:700}
+@media (orientation:landscape) and (max-height:560px),(min-width:900px){
+#list{left:calc(8px + var(--safe-l));right:auto;top:calc(var(--hdr) + var(--safe-t) + 8px);bottom:calc(8px + var(--safe-b));width:320px;max-height:none;border-radius:14px;padding-bottom:8px}
+body.lmin #list{bottom:auto}
+#followBtn{bottom:calc(14px + var(--safe-b))}
+#meBtn{bottom:calc(66px + var(--safe-b))}
+.leaflet-top.leaflet-left{left:calc(336px + var(--safe-l))}
+}
+@media (min-width:900px){#list{width:380px}.leaflet-top.leaflet-left{left:396px}}
 [hidden]{display:none!important}
 </style>
 </head>
 <body>
 <div id="map" role="application" aria-label="地図"></div>
-<header><b>KMLナビ 位置の管理画面</b><small id="upd">読み込み中…</small></header>
-<section id="list" aria-live="polite"><p class="empty">読み込み中…</p></section>
+<header>
+  <b>管理画面</b><span id="upd"></span>
+  <div class="hb">
+    <button id="tripsBtn" class="hbtn">輸送実績</button>
+    <button id="fsBtn" class="hbtn" hidden>全画面</button>
+  </div>
+</header>
+<section id="list" aria-live="polite">
+  <button id="lTog" class="handle" aria-label="一覧をたたむ・広げる"><span id="sum">読み込み中…</span><small id="sum2"></small></button>
+  <div id="cars"></div>
+</section>
+<button id="layerBtn" class="fab">写真</button>
+<button id="meBtn" class="fab" hidden>あなた</button>
+<button id="followBtn" class="fab on">追従中</button>
 <div id="gate" class="gate" hidden>
   <form id="gateForm">
     <h2>オーナーコード</h2>
     <p>この画面は、オーナーコードを入れた人だけが見られます。オーナーコードの端末で「位置を管理画面に送る」をオンにして、GPSで案内しているあいだの現在地が出ます。</p>
     <input id="code" type="password" autocomplete="current-password" placeholder="オーナーコード">
     <div class="err" id="err" aria-live="polite"></div>
-    <button type="submit">開く</button>
+    <button class="btn primary" type="submit">開く</button>
   </form>
 </div>
+<div id="tripsSheet" class="sheet" hidden>
+  <div class="box" role="dialog" aria-labelledby="tripsH">
+    <div class="bh"><h2 id="tripsH">輸送実績</h2><button id="tripsClose" class="btn">閉じる</button></div>
+    <div class="bb">
+      <div class="rep">
+        <div class="row">
+          <div><label for="rCust">お客様名（表紙）</label><input id="rCust" type="text" maxlength="40" placeholder="例：○○建設株式会社"></div>
+          <div><label for="rFrom">作成者（会社名・担当）</label><input id="rFrom" type="text" maxlength="40" placeholder="例：○○運輸　久保田"></div>
+        </div>
+        <label for="rTitle">件名（表紙）</label><input id="rTitle" type="text" maxlength="60" placeholder="例：変圧器 搬入輸送">
+        <label class="chk"><input id="rOff" type="checkbox"> ルートから外れた記録も入れる（社内用）</label>
+      </div>
+      <div id="trips"><p class="empty">読み込み中…</p></div>
+    </div>
+  </div>
+</div>
+<div id="busy" hidden></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
 (function () {
   'use strict';
+  var PPTX_SRC = 'https://cdn.jsdelivr.net/npm/pptxgenjs@4.0.1/dist/pptxgen.bundle.js';
   var $ = function (id) { return document.getElementById(id); };
-  var KEY = 'kmlnavi.code', map = null, marks = {}, trail = null, sel = null, fitted = false, timer = null, last = [];
+  var KEY = 'kmlnavi.code', COLORS = ['#1546c8', '#d9480f', '#0e7a4a', '#7b2cbf', '#b8860b', '#0b7285', '#c2255c', '#5c940d'];
+  var map = null, marks = {}, routes = {}, routeReq = {}, trailL = null, me = null, meM = null, meC = null;
+  var cars = [], follow = true, focus = null, timer = null, prog = 0, tiles = [], tileIdx = 0;
   function code() { try { return localStorage.getItem(KEY) || ''; } catch (e) { return ''; } }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function ago(ms) { var s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? s + '秒前' : s < 3600 ? Math.round(s / 60) + '分前' : Math.round(s / 3600) + '時間前'; }
-  function km(m) { return m == null ? '' : m >= 1000 ? (m / 1000).toFixed(1) + ' km' : Math.round(m) + ' m'; }
+  function km(m) { return m == null ? '' : m >= 1000 ? (m / 1000).toFixed(m >= 100000 ? 0 : 1) + ' km' : Math.round(m) + ' m'; }
+  function colorOf(id) { var h = 0; for (var i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0; return COLORS[Math.abs(h) % COLORS.length]; }
+  function api(q, opt) { opt = opt || {}; opt.headers = Object.assign({ 'x-kn-code': code() }, opt.headers || {}); opt.cache = 'no-store'; return fetch('/api/fleet' + (q || ''), opt); }
+  function active(c, now) { return !!c.nav && now - c.t < 5 * 60e3; }
   function state(c, now) {
-    var age = now - c.t;
     if (!c.nav) return { k: 'old', t: '案内終了' };
-    if (age > 5 * 60e3) return { k: 'old', t: '更新なし' };
+    if (now - c.t > 5 * 60e3) return { k: 'old', t: '更新なし' };
     if (c.off) return { k: 'ng', t: 'ルート外' };
     return { k: 'ok', t: '案内中' };
   }
+  function busy(t) { $('busy').textContent = t || ''; $('busy').hidden = !t; }
+
+  /* ---------- map ---------- */
   function initMap() {
     if (map || typeof L === 'undefined') return;
-    map = L.map('map', { zoomControl: false }).setView([35.17, 136.9], 10);
-    L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル</a>' }).addTo(map);
-    L.control.zoom({ position: 'topright' }).addTo(map);
+    map = L.map('map', { zoomControl: false, zoomSnap: 0.25 }).setView([35.17, 136.9], 10);
+    tiles = [
+      L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル</a>' }),
+      L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg', { maxZoom: 18, attribution: '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル（写真）</a>' })
+    ];
+    tiles[0].addTo(map);
+    L.control.zoom({ position: 'topleft' }).addTo(map);
+    var stop = function () { if (prog) return; setFollow(false); };
+    map.getContainer().addEventListener('pointerdown', function (e) { if (!e.target.closest('.leaflet-marker-icon,.leaflet-control')) stop(); });
+    map.getContainer().addEventListener('wheel', stop, { passive: true });
   }
-  function icon(c, st) {
-    var col = st.k === 'ng' ? '#c4161c' : st.k === 'old' ? '#8f97a3' : '#1546c8', hd = c.hd == null ? 0 : c.hd;
-    var arrow = c.hd == null ? '' : '<path d="M20 6 L28 26 L20 21 L12 26 Z" fill="#fff" transform="rotate(' + Math.round(hd) + ' 20 20)"/>';
+  function carIcon(c, st) {
+    var col = st.k === 'ng' ? '#c4161c' : st.k === 'old' ? '#8f97a3' : colorOf(c.id);
+    var arrow = c.hd == null ? '' : '<path d="M20 6 L28 26 L20 21 L12 26 Z" fill="#fff" transform="rotate(' + Math.round(c.hd) + ' 20 20)"/>';
+    var ring = st.k === 'ng' ? '<circle cx="20" cy="20" r="19" fill="none" stroke="#c4161c" stroke-width="2" opacity=".5"/>' : '';
     return L.divIcon({ className: 'carm', iconSize: [40, 40], iconAnchor: [20, 20],
-      html: '<svg viewBox="0 0 40 40" width="40" height="40"><circle cx="20" cy="20" r="17" fill="' + col + '" stroke="#fff" stroke-width="3"/>' + arrow + '</svg><span class="lbl">' + esc(c.name || '名前なし') + '</span>' });
+      html: '<svg viewBox="0 0 40 40" width="40" height="40">' + ring + '<circle cx="20" cy="20" r="16" fill="' + col + '" stroke="#fff" stroke-width="3"/>' + arrow + '</svg><span class="lbl">' + esc(c.name || '名前なし') + '</span>' });
   }
-  function draw(j) {
-    var now = j.now, cars = j.cars || [], seen = {};
-    last = cars;
-    $('upd').textContent = '10秒ごとに更新・' + new Date().toLocaleTimeString('ja-JP');
-    if (!cars.length) {
-      $('list').innerHTML = '<p class="empty">24時間以内に位置を送った端末はありません。<br>オーナーコードの端末で、ルートの画面の「位置を管理画面に送る」をオンにして、GPSで案内を始めると出ます。</p>';
-    } else {
-      $('list').innerHTML = cars.map(function (c, i) {
-        var st = state(c, now);
-        return '<button class="car" data-i="' + i + '"><span class="dot ' + (st.k === 'ok' ? '' : st.k) + '"></span><span><b>' + esc(c.name || '名前なし') + '</b><small>' + esc(c.route || 'ルート名なし') + '</small></span>' +
-          '<span class="r"><b>' + (st.k === 'old' ? '–' : Math.round((c.spd || 0) * 3.6) + ' km/h') + '</b><br><span class="st ' + st.k + '">' + st.t + '</span>・' + ago(now - c.t) + (c.remain != null && st.k !== 'old' ? '<br>残り ' + km(c.remain) : '') + '</span></button>';
-      }).join('');
-      Array.prototype.forEach.call($('list').querySelectorAll('.car'), function (b) { b.addEventListener('click', function () { pick(cars[+b.getAttribute('data-i')]); }); });
+  function animTo(m, lat, lon) {
+    var a = m.getLatLng();
+    if (Math.abs(a.lat - lat) + Math.abs(a.lng - lon) < 1e-7) return;
+    m._from = a; m._to = L.latLng(lat, lon); m._t0 = performance.now();
+    if (!m._raf) m._raf = requestAnimationFrame(function step(t) {
+      var k = Math.min(1, (t - m._t0) / 1600), e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+      m.setLatLng([m._from.lat + (m._to.lat - m._from.lat) * e, m._from.lng + (m._to.lng - m._from.lng) * e]);
+      m._raf = k < 1 ? requestAnimationFrame(step) : 0;
+    });
+  }
+  function loadRoute(c) {
+    if (!c.trip || routes[c.trip] || routeReq[c.trip]) return;
+    routeReq[c.trip] = 1;
+    api('?route=' + encodeURIComponent(c.trip)).then(function (r) { return r.json(); }).then(function (j) {
+      if (!map || !j.pts || !j.pts.length) return;
+      var col = colorOf(c.id);
+      routes[c.trip] = L.layerGroup([
+        L.polyline(j.pts, { color: '#ffffff', weight: 9, opacity: 0.85, interactive: false }),
+        L.polyline(j.pts, { color: col, weight: 5, opacity: 0.85, interactive: false })
+      ]).addTo(map);
+      routes[c.trip]._dev = c.id;
+    }).catch(function () { routeReq[c.trip] = 0; });
+  }
+
+  /* ---------- follow: keep the cars in view without touching ---------- */
+  function setFollow(on) {
+    follow = on;
+    $('followBtn').classList.toggle('on', on);
+    $('followBtn').textContent = on ? (focus ? '追従中（1台）' : '追従中') : '追従する';
+    if (on) doFollow(true);
+  }
+  function pads() {
+    var l = $('list').getBoundingClientRect(), side = l.top < window.innerHeight * 0.5 && l.width < window.innerWidth * 0.7;
+    var top = (parseInt(getComputedStyle(document.documentElement).getPropertyValue('--hdr')) || 48) + 40;
+    return side ? { tl: [Math.round(l.right) + 40, top], br: [80, 40] } : { tl: [40, top], br: [80, Math.round(window.innerHeight - l.top) + 110] };
+  }
+  function doFollow(now) {
+    if (!follow || !map) return;
+    var t = Date.now(), list = cars.filter(function (c) { return focus ? c.id === focus : active(c, t); }), pts = [];
+    list.forEach(function (c) { var m = marks[c.id]; var p = m && m._to ? m._to : m ? m.getLatLng() : L.latLng(c.lat, c.lon); pts.push(p); });
+    if (!pts.length) {
+      if (now && me) { prog++; map.setView([me.lat, me.lon], 14, { animate: true }); setTimeout(function () { prog--; }, 900); }
+      return;
     }
+    var P = pads(); prog++;
+    if (pts.length === 1) {
+      var z = Math.max(map.getZoom(), 16);
+      var off = L.point((P.tl[0] - P.br[0]) / 2, (P.tl[1] - P.br[1]) / 2);
+      var c0 = map.unproject(map.project(pts[0], z).subtract(off), z);
+      map.setView(c0, z, { animate: true, duration: 1 });
+    } else map.fitBounds(L.latLngBounds(pts), { paddingTopLeft: P.tl, paddingBottomRight: P.br, maxZoom: 17, animate: true, duration: 1 });
+    setTimeout(function () { prog--; }, 1200);
+  }
+
+  /* ---------- list & markers ---------- */
+  function draw(j) {
+    var now = j.now, seen = {};
+    cars = j.cars || [];
+    $('upd').textContent = new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) + ' 更新';
+    var act = cars.filter(function (c) { return active(c, now); });
+    $('sum').textContent = act.length ? '案内中 ' + act.length + '台' : '案内中の車はありません';
+    $('sum2').textContent = cars.length > act.length ? 'ほか ' + (cars.length - act.length) + '台（24時間以内）' : '';
+    if (!cars.length) {
+      $('cars').innerHTML = '<p class="empty">24時間以内に位置を送った端末はありません。<br>オーナーコードの端末で、ナビの最初の画面の「位置を管理画面に送る」をオンにして、GPSで案内を始めると出ます。</p>';
+    } else {
+      $('cars').innerHTML = cars.map(function (c, i) {
+        var st = state(c, now);
+        return '<button class="car' + (focus === c.id ? ' sel' : '') + '" data-i="' + i + '"><span class="dot" style="background:' + (st.k === 'ng' ? '#c4161c' : st.k === 'old' ? '#8f97a3' : colorOf(c.id)) + '"></span><span><b>' + esc(c.name || '名前なし') + '</b><small>' + esc(c.route || 'ルート名なし') + '</small></span>' +
+          '<span class="r"><b>' + (st.k === 'old' ? '–' : Math.round((c.spd || 0) * 3.6) + ' km/h') + '</b> <span class="st ' + st.k + '">' + st.t + '</span><br>' + ago(now - c.t) + (c.remain != null && st.k !== 'old' ? '・残り ' + km(c.remain) : '') + '</span></button>';
+      }).join('');
+      Array.prototype.forEach.call($('cars').querySelectorAll('.car'), function (b) { b.addEventListener('click', function () { pick(cars[+b.getAttribute('data-i')]); }); });
+    }
+    sizeVars();
     if (!map) return;
     cars.forEach(function (c) {
       var st = state(c, now); seen[c.id] = 1;
-      if (!marks[c.id]) marks[c.id] = L.marker([c.lat, c.lon], { icon: icon(c, st), zIndexOffset: st.k === 'old' ? 0 : 500 }).addTo(map).on('click', function () { pick(c); });
-      else { marks[c.id].setLatLng([c.lat, c.lon]); marks[c.id].setIcon(icon(c, st)); }
+      if (!marks[c.id]) marks[c.id] = L.marker([c.lat, c.lon], { icon: carIcon(c, st), zIndexOffset: st.k === 'old' ? 0 : 500 }).addTo(map).on('click', function () { pick(c); });
+      else { animTo(marks[c.id], c.lat, c.lon); marks[c.id].setIcon(carIcon(c, st)); marks[c.id].off('click').on('click', function () { pick(c); }); }
+      if (active(c, now)) loadRoute(c);
     });
     Object.keys(marks).forEach(function (id) { if (!seen[id]) { map.removeLayer(marks[id]); delete marks[id]; } });
-    if (!fitted && cars.length) {
-      fitted = true;
-      var b = L.latLngBounds(cars.map(function (c) { return [c.lat, c.lon]; }));
-      if (cars.length === 1) map.setView(b.getCenter(), 14); else map.fitBounds(b, { padding: [60, 60] });
-    }
-    if (sel) loadTrail(sel, false);
+    Object.keys(routes).forEach(function (tp) {
+      var c = cars.filter(function (x) { return x.trip === tp; })[0];
+      if (!c || !active(c, now)) { map.removeLayer(routes[tp]); delete routes[tp]; routeReq[tp] = 0; }
+    });
+    if (focus && !cars.some(function (c) { return c.id === focus; })) focus = null;
+    doFollow(false);
+    if (focus) loadTrail(focus);
   }
-  function pick(c) { sel = c.id; if (map) map.setView([c.lat, c.lon], Math.max(map.getZoom(), 15)); loadTrail(c.id, true); }
+  function pick(c) {
+    if (!c) return;
+    focus = focus === c.id ? null : c.id;
+    if (!focus && trailL) { map.removeLayer(trailL); trailL = null; }
+    setFollow(true);
+    draw({ now: Date.now(), cars: cars });
+  }
   function loadTrail(id) {
-    fetch('/api/fleet?trail=' + encodeURIComponent(id), { headers: { 'x-kn-code': code() }, cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) {
-      if (!map || !j.trail) return;
-      if (trail) map.removeLayer(trail);
+    api('?trail=' + encodeURIComponent(id)).then(function (r) { return r.json(); }).then(function (j) {
+      if (!map || !j.trail || focus !== id) return;
+      if (trailL) map.removeLayer(trailL);
       var g = L.layerGroup(), pts = j.trail, seg = [], off = null;
-      function flush() { if (seg.length > 1) L.polyline(seg, { color: off ? '#c4161c' : '#1546c8', weight: 5, opacity: 0.8 }).addTo(g); }
+      function flush() { if (seg.length > 1) L.polyline(seg, { color: off ? '#c4161c' : '#111318', weight: 3, opacity: 0.7, dashArray: '2 6', interactive: false }).addTo(g); }
       pts.forEach(function (p) { if (off !== null && !!p.off !== off) { flush(); seg = seg.slice(-1); } off = !!p.off; seg.push([p.lat, p.lon]); });
-      flush(); trail = g.addTo(map);
+      flush(); trailL = g.addTo(map);
     }).catch(function () {});
   }
+  function sizeVars() {
+    var l = $('list').getBoundingClientRect(), side = l.top < window.innerHeight * 0.5 && l.width < window.innerWidth * 0.7;
+    document.documentElement.style.setProperty('--lh', side ? '0px' : Math.round(window.innerHeight - l.top) + 'px');
+  }
+
+  /* ---------- you (the person looking at this page) ---------- */
+  function watchMe() {
+    if (!navigator.geolocation) return;
+    navigator.geolocation.watchPosition(function (p) {
+      var first = !me;
+      me = { lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy };
+      if (!map) return;
+      if (!meM) {
+        meM = L.marker([me.lat, me.lon], { zIndexOffset: 1000, icon: L.divIcon({ className: 'mem', iconSize: [26, 26], iconAnchor: [13, 13],
+          html: '<svg viewBox="0 0 26 26" width="26" height="26"><rect x="3" y="3" width="20" height="20" rx="5" fill="#0e7a4a" stroke="#fff" stroke-width="3"/><circle cx="13" cy="13" r="3.5" fill="#fff"/></svg><span class="lbl">あなた</span>' }) }).addTo(map);
+        meC = L.circle([me.lat, me.lon], { radius: me.acc || 30, color: '#0e7a4a', weight: 1, fillOpacity: 0.08, interactive: false }).addTo(map);
+      } else { meM.setLatLng([me.lat, me.lon]); meC.setLatLng([me.lat, me.lon]).setRadius(me.acc || 30); }
+      $('meBtn').hidden = false;
+      if (first && follow && !cars.some(function (c) { return active(c, Date.now()); })) doFollow(true);
+    }, function () {}, { enableHighAccuracy: true, maximumAge: 10000, timeout: 30000 });
+  }
+
+  /* ---------- data ---------- */
   function load() {
     var c = code();
     if (!c) { gate(''); return; }
-    fetch('/api/fleet', { headers: { 'x-kn-code': c }, cache: 'no-store' }).then(function (r) {
+    api('').then(function (r) {
       if (r.status === 403) { gate('オーナーコードが違います'); return null; }
-      if (r.status === 503) { $('list').innerHTML = '<p class="empty">サーバーの準備がまだです（Cloudflareで D1 データベースを KN_DB としてつなぐ必要があります）。</p>'; return null; }
+      if (r.status === 503) { $('cars').innerHTML = '<p class="empty">サーバーの準備がまだです（Cloudflareで D1 データベースを KN_DB としてつなぐ必要があります）。</p>'; return null; }
       return r.json();
     }).then(function (j) { if (j) draw(j); }).catch(function () { $('upd').textContent = '通信できません'; });
   }
-  function gate(msg) {
-    clearInterval(timer); timer = null;
-    $('gate').hidden = false; $('err').textContent = msg || ''; $('code').focus();
+  function gate(msg) { clearInterval(timer); timer = null; $('gate').hidden = false; $('err').textContent = msg || ''; $('code').focus(); }
+  function start() { load(); clearInterval(timer); timer = setInterval(load, 5000); }
+
+  /* ---------- transport records → PowerPoint ---------- */
+  var KIND = { start: '出発', stop: '経由地', arrive: '到着', end: '運行終了', off: 'ルート外', back: 'ルートに復帰' };
+  var WD = ['日', '月', '火', '水', '木', '金', '土'];
+  function p2(n) { return (n < 10 ? '0' : '') + n; }
+  function dDate(t) { var d = new Date(t); return d.getFullYear() + '年' + (d.getMonth() + 1) + '月' + d.getDate() + '日（' + WD[d.getDay()] + '）'; }
+  function dTime(t, sec) { var d = new Date(t); return p2(d.getHours()) + ':' + p2(d.getMinutes()) + (sec ? ':' + p2(d.getSeconds()) : ''); }
+  function dFull(t) { var d = new Date(t); return d.getFullYear() + '/' + p2(d.getMonth() + 1) + '/' + p2(d.getDate()) + '（' + WD[d.getDay()] + '） ' + dTime(t, true); }
+  function dur(ms) { if (ms == null || !(ms >= 0)) return '–'; var m = Math.round(ms / 60000), h = Math.floor(m / 60); return h ? h + '時間' + p2(m % 60) + '分' : m + '分'; }
+  function durS(ms) { if (ms == null || !(ms >= 0)) return ''; var s = Math.round(ms / 1000); if (s < 60) return s + '秒'; var m = Math.floor(s / 60); return m < 60 ? m + '分' + p2(s % 60) + '秒' : Math.floor(m / 60) + '時間' + p2(m % 60) + '分'; }
+  function hav(a, b) { var R = 6371000, r = Math.PI / 180, dl = (b[0] - a[0]) * r, dn = (b[1] - a[1]) * r, x = Math.sin(dl / 2) * Math.sin(dl / 2) + Math.cos(a[0] * r) * Math.cos(b[0] * r) * Math.sin(dn / 2) * Math.sin(dn / 2); return 2 * R * Math.asin(Math.sqrt(x)); }
+  function repOpts() {
+    var o = { cust: $('rCust').value.trim(), from: $('rFrom').value.trim(), title: $('rTitle').value.trim(), off: $('rOff').checked };
+    try { localStorage.setItem('kmlnavi.report', JSON.stringify(o)); } catch (e) {}
+    return o;
   }
+  function openTrips() {
+    try { var o = JSON.parse(localStorage.getItem('kmlnavi.report') || '{}') || {}; $('rCust').value = o.cust || ''; $('rFrom').value = o.from || ''; $('rTitle').value = o.title || ''; $('rOff').checked = !!o.off; } catch (e) {}
+    $('tripsSheet').hidden = false;
+    $('trips').innerHTML = '<p class="empty">読み込み中…</p>';
+    api('?trips=120').then(function (r) { return r.json(); }).then(function (j) {
+      var ts = j.trips || [];
+      if (!ts.length) { $('trips').innerHTML = '<p class="empty">まだ記録はありません。オーナーコードの端末で「位置を管理画面に送る」をオンにしてGPSで案内すると、曲がった交差点と時刻がここに記録されます。</p>'; return; }
+      var h = '', day = '';
+      ts.forEach(function (t, i) {
+        var d = dDate(t.start);
+        if (d !== day) { day = d; h += '<div class="dayh">' + esc(d) + '</div>'; }
+        h += '<div class="trip"><div><b>' + esc(t.name || '名前なし') + (t.end ? '<span class="tag">完了</span>' : '<span class="tag run">運行中</span>') + '</b><small>' + esc(t.route || 'ルート名なし') + '<br>' + dTime(t.start) + ' 〜 ' + (t.end ? dTime(t.end) + '（' + dur(t.end - t.start) + '）' : '') + '・曲がり角 ' + (t.turns || 0) + 'か所</small></div>' +
+          '<div class="tb"><button class="btn primary" data-pp="' + i + '">PowerPoint</button><button class="btn" data-del="' + i + '">削除</button></div></div>';
+      });
+      $('trips').innerHTML = h;
+      Array.prototype.forEach.call($('trips').querySelectorAll('[data-pp]'), function (b) { b.addEventListener('click', function () { report(ts[+b.getAttribute('data-pp')]); }); });
+      Array.prototype.forEach.call($('trips').querySelectorAll('[data-del]'), function (b) {
+        b.addEventListener('click', function () {
+          if (b.getAttribute('data-sure') !== '1') { b.setAttribute('data-sure', '1'); b.textContent = 'もう一度押すと削除'; return; }
+          var t = ts[+b.getAttribute('data-del')];
+          api('?deltrip=' + encodeURIComponent(t.trip), { method: 'POST' }).then(openTrips);
+        });
+      });
+    }).catch(function () { $('trips').innerHTML = '<p class="empty">読み込めませんでした。</p>'; });
+  }
+  function loadPptx() {
+    if (window.PptxGenJS) return Promise.resolve();
+    return new Promise(function (ok, ng) { var s = document.createElement('script'); s.src = PPTX_SRC; s.onload = ok; s.onerror = function () { ng(new Error('PowerPointの部品を読み込めませんでした')); }; document.head.appendChild(s); });
+  }
+  // map picture for the report: route (planned) + trail (driven) on GSI pale tiles
+  function mapPNG(route, trail, marksList, W, H) {
+    var all = route.concat(trail.map(function (p) { return [p.lat, p.lon]; }));
+    if (!all.length) return Promise.resolve(null);
+    var la0 = 90, la1 = -90, lo0 = 180, lo1 = -180;
+    all.forEach(function (p) { la0 = Math.min(la0, p[0]); la1 = Math.max(la1, p[0]); lo0 = Math.min(lo0, p[1]); lo1 = Math.max(lo1, p[1]); });
+    function px(lat, lon, z) { var n = 256 * Math.pow(2, z), s = Math.sin(lat * Math.PI / 180); return [(lon + 180) / 360 * n, (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n]; }
+    var pad = 70, z = 17;
+    for (; z > 5; z--) { var a = px(la1, lo0, z), b = px(la0, lo1, z); if (b[0] - a[0] <= W - 2 * pad && b[1] - a[1] <= H - 2 * pad) break; }
+    var A = px(la1, lo0, z), B = px(la0, lo1, z), ox = (A[0] + B[0]) / 2 - W / 2, oy = (A[1] + B[1]) / 2 - H / 2;
+    function xy(lat, lon) { var q = px(lat, lon, z); return [q[0] - ox, q[1] - oy]; }
+    function paint(imgs) {
+      var cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+      var g = cv.getContext('2d');
+      g.fillStyle = '#f3f4f1'; g.fillRect(0, 0, W, H);
+      if (imgs) imgs.forEach(function (t) { if (t.img) g.drawImage(t.img, t.x, t.y, 256, 256); });
+      function line(pts, col, w, dash) { if (pts.length < 2) return; g.beginPath(); pts.forEach(function (p, i) { var q = xy(p[0], p[1]); if (i) g.lineTo(q[0], q[1]); else g.moveTo(q[0], q[1]); }); g.strokeStyle = col; g.lineWidth = w; g.lineJoin = 'round'; g.lineCap = 'round'; g.setLineDash(dash || []); g.stroke(); g.setLineDash([]); }
+      line(route, 'rgba(255,255,255,0.9)', 16); line(route, 'rgba(126,141,165,0.85)', 10);
+      var seg = [], off = null;
+      trail.forEach(function (p) { if (off !== null && !!p.off !== off) { line(seg, off ? '#c4161c' : '#0b4aa2', 5); seg = seg.slice(-1); } off = !!p.off; seg.push([p.lat, p.lon]); });
+      line(seg, off ? '#c4161c' : '#0b4aa2', 5);
+      g.font = 'bold 22px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      marksList.forEach(function (m) {
+        if (m.lat == null) return; var q = xy(m.lat, m.lon), r = m.big ? 22 : 16;
+        g.beginPath(); g.arc(q[0], q[1], r, 0, Math.PI * 2); g.fillStyle = m.col; g.fill(); g.lineWidth = 4; g.strokeStyle = '#fff'; g.stroke();
+        g.fillStyle = '#fff'; g.font = 'bold ' + (m.big ? 22 : 17) + 'px sans-serif'; g.fillText(m.t, q[0], q[1] + 1);
+      });
+      var mpp = 156543.03392 * Math.cos(((la0 + la1) / 2) * Math.PI / 180) / Math.pow(2, z), nice = [50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000], len = nice[0];
+      nice.forEach(function (v) { if (v / mpp <= 260) len = v; });
+      var bw = len / mpp; g.fillStyle = 'rgba(255,255,255,0.85)'; g.fillRect(24, H - 64, bw + 120, 44);
+      g.fillStyle = '#111318'; g.fillRect(36, H - 36, bw, 6); g.fillRect(36, H - 44, 4, 14); g.fillRect(36 + bw - 4, H - 44, 4, 14);
+      g.font = 'bold 20px sans-serif'; g.textAlign = 'left'; g.fillText(len >= 1000 ? len / 1000 + ' km' : len + ' m', 46 + bw, H - 36);
+      g.font = '18px sans-serif'; g.textAlign = 'right'; g.fillStyle = 'rgba(255,255,255,0.85)'; g.fillRect(W - 250, H - 34, 250, 34); g.fillStyle = '#333'; g.fillText(imgs && imgs.some(function (t) { return t.img; }) ? '地図：国土地理院（淡色地図）' : '', W - 12, H - 16);
+      return cv.toDataURL('image/png');
+    }
+    var x0 = Math.floor(ox / 256), x1 = Math.floor((ox + W) / 256), y0 = Math.floor(oy / 256), y1 = Math.floor((oy + H) / 256), list = [];
+    for (var tx = x0; tx <= x1; tx++) for (var ty = y0; ty <= y1; ty++) list.push({ tx: tx, ty: ty, x: tx * 256 - ox, y: ty * 256 - oy });
+    return Promise.all(list.map(function (t) {
+      return new Promise(function (ok) {
+        var im = new Image(); im.crossOrigin = 'anonymous';
+        var done = function (good) { t.img = good ? im : null; ok(); };
+        im.onload = function () { done(true); }; im.onerror = function () { done(false); };
+        setTimeout(function () { done(false); }, 9000);
+        im.src = 'https://cyberjapandata.gsi.go.jp/xyz/pale/' + z + '/' + t.tx + '/' + t.ty + '.png';
+      });
+    })).then(function () { try { return paint(list); } catch (e) { return paint(null); } });
+  }
+  function report(t) {
+    var o = repOpts();
+    busy('PowerPointを作っています…');
+    Promise.all([loadPptx(), api('?trip=' + encodeURIComponent(t.trip)).then(function (r) { return r.json(); })]).then(function (res) {
+      var d = res[1]; if (!d || !d.trip) throw new Error('記録を読み込めませんでした');
+      var evs = (d.ev || []).filter(function (e) { return o.off || (e.kind !== 'off' && e.kind !== 'back'); });
+      var startT = (evs.filter(function (e) { return e.kind === 'start'; })[0] || {}).t || d.trip.start;
+      var endE = evs.filter(function (e) { return e.kind === 'arrive' || e.kind === 'end'; }).slice(-1)[0], endT = endE ? endE.t : d.trip.end;
+      var trail = d.trail || [], dist = 0;
+      for (var i = 1; i < trail.length; i++) { var dd = hav([trail[i - 1].lat, trail[i - 1].lon], [trail[i].lat, trail[i].lon]); if (dd < 3000) dist += dd; }
+      var rows = [], n = 0;
+      evs.forEach(function (e) { if (e.kind === 'turn' || e.kind === 'stop') n++; rows.push({ no: (e.kind === 'turn' || e.kind === 'stop') ? n : '', e: e }); });
+      var mk = [];
+      rows.forEach(function (r) { if (r.no) mk.push({ lat: r.e.lat, lon: r.e.lon, t: String(r.no), col: r.e.kind === 'stop' ? '#b8860b' : '#0b4aa2' }); });
+      var sE = evs.filter(function (e) { return e.kind === 'start'; })[0]; if (sE) mk.push({ lat: sE.lat, lon: sE.lon, t: '出', col: '#0e7a4a', big: true });
+      if (endE) mk.push({ lat: endE.lat, lon: endE.lon, t: endE.kind === 'arrive' ? '着' : '終', col: '#c4161c', big: true });
+      return mapPNG(d.trip.pts || [], trail, mk, 1600, 1060).then(function (png) { return build(d.trip, rows, { startT: startT, endT: endT, dist: dist, png: png, stops: evs.filter(function (e) { return e.kind === 'stop'; }), turns: evs.filter(function (e) { return e.kind === 'turn'; }).length }, o); });
+    }).then(function () { busy(''); }).catch(function (e) { busy(''); alertBox(e && e.message ? e.message : 'PowerPointを作れませんでした'); });
+  }
+  function alertBox(m) { $('busy').textContent = m; $('busy').hidden = false; setTimeout(function () { $('busy').hidden = true; }, 3500); }
+  function build(trip, rows, s, o) {
+    var NAVY = '0B3A80', INK = '111318', SUB = '5B6472', FONT = 'Meiryo';
+    var pptx = new PptxGenJS(); pptx.layout = 'LAYOUT_WIDE'; pptx.title = '輸送実績報告書'; pptx.company = o.from || ''; pptx.author = o.from || 'rigvant KMLナビ';
+    var day = dDate(s.startT || trip.start), madeAt = dDate(Date.now());
+    pptx.defineSlideMaster({ title: 'BODY', background: { color: 'FFFFFF' }, objects: [
+      { rect: { x: 0, y: 0, w: 13.333, h: 0.95, fill: { color: NAVY } } },
+      { rect: { x: 0, y: 0.95, w: 13.333, h: 0.06, fill: { color: 'E0570F' } } },
+      { text: { text: '輸送実績報告書　' + day + '　' + (trip.name || ''), options: { x: 0.5, y: 7.02, w: 10, h: 0.32, fontFace: FONT, fontSize: 9, color: SUB } } }
+    ], slideNumber: { x: 12.2, y: 7.02, w: 0.8, h: 0.32, fontFace: FONT, fontSize: 9, color: SUB, align: 'right' } });
+    function head(sl, t) { sl.addText(t, { x: 0.5, y: 0.12, w: 12.3, h: 0.72, fontFace: FONT, fontSize: 24, bold: true, color: 'FFFFFF', valign: 'middle' }); }
+    // 1. cover
+    var c = pptx.addSlide();
+    c.background = { color: 'FFFFFF' };
+    c.addShape(pptx.ShapeType.rect, { x: 0, y: 0, w: 0.35, h: 7.5, fill: { color: NAVY } });
+    c.addShape(pptx.ShapeType.rect, { x: 0.35, y: 0, w: 0.08, h: 7.5, fill: { color: 'E0570F' } });
+    if (o.cust) c.addText(o.cust + '　御中', { x: 1.1, y: 0.8, w: 11, h: 0.6, fontFace: FONT, fontSize: 20, color: INK });
+    c.addText('輸送実績報告書', { x: 1.1, y: 1.9, w: 11, h: 1.1, fontFace: FONT, fontSize: 44, bold: true, color: NAVY });
+    if (o.title) c.addText(o.title, { x: 1.1, y: 3.0, w: 11, h: 0.7, fontFace: FONT, fontSize: 24, color: INK });
+    c.addShape(pptx.ShapeType.line, { x: 1.1, y: 3.95, w: 11.2, h: 0, line: { color: 'C9CFD8', width: 1 } });
+    var info = [['運行日', day], ['車両', trip.name || '–'], ['ルート', trip.route || '–'], ['運行時間', dTime(s.startT || trip.start) + ' 〜 ' + (s.endT ? dTime(s.endT) : '運行中')]];
+    c.addTable(info.map(function (r) { return [{ text: r[0], options: { color: SUB, fontSize: 14 } }, { text: r[1], options: { color: INK, fontSize: 16, bold: true } }]; }),
+      { x: 1.1, y: 4.15, w: 8.5, colW: [1.7, 6.8], fontFace: FONT, rowH: 0.46, border: { type: 'none' }, valign: 'middle' });
+    c.addText([{ text: '作成日　' + madeAt, options: { breakLine: true } }, { text: o.from ? '作成　' + o.from : '' }], { x: 8.3, y: 6.25, w: 4.6, h: 0.8, fontFace: FONT, fontSize: 12, color: SUB, align: 'right' });
+    // 2. overview
+    var v = pptx.addSlide({ masterName: 'BODY' }); head(v, '運行の概要');
+    var stops = s.stops.map(function (e) { return e.name; }).filter(function (x) { return x; });
+    var kv = [['運行日', day], ['出発', s.startT ? dFull(s.startT) : '–'], ['到着', s.endT ? dFull(s.endT) : '運行中'], ['所要時間', s.endT && s.startT ? dur(s.endT - s.startT) : '–'],
+      ['走行距離', s.dist > 0 ? km(s.dist) + '（GPSの記録）' : km(trip.total) + '（ルートの長さ）'], ['ルート', trip.route || '–'], ['車両', trip.name || '–'],
+      ['曲がった交差点', s.turns + 'か所'], ['経由地', stops.length ? stops.join('、') : 'なし']];
+    v.addTable(kv.map(function (r, i) { var f = i % 2 ? 'FFFFFF' : 'F3F5F8'; return [{ text: r[0], options: { color: SUB, fill: { color: f }, fontSize: 12 } }, { text: r[1], options: { color: INK, bold: true, fill: { color: f }, fontSize: 13 } }]; }),
+      { x: 0.5, y: 1.3, w: 5.2, colW: [1.6, 3.6], fontFace: FONT, rowH: 0.5, border: { type: 'solid', pt: 0.5, color: 'E1E5EA' }, valign: 'middle' });
+    if (s.png) {
+      v.addImage({ data: s.png, x: 6.0, y: 1.3, w: 6.85, h: 4.54 });
+      v.addShape(pptx.ShapeType.rect, { x: 6.0, y: 1.3, w: 6.85, h: 4.54, fill: { type: 'none' }, line: { color: 'C9CFD8', width: 1 } });
+      v.addText([{ text: '━', options: { color: '7E8DA5', bold: true } }, { text: ' 計画したルート　　', options: { color: SUB } }, { text: '━', options: { color: '0B4AA2', bold: true } }, { text: ' 実際に走った線（GPS）　　', options: { color: SUB } }, { text: '●', options: { color: '0B4AA2' } }, { text: ' 番号は次のページの通過記録の番号', options: { color: SUB } }],
+        { x: 6.0, y: 5.9, w: 6.85, h: 0.35, fontFace: FONT, fontSize: 10.5 });
+    }
+    v.addText('記録について：時刻は運転手のスマートフォンの時計とGPSによる自動の記録です。交差点名はOpenStreetMapの地図データと、ルートに付けたメモによります。', { x: 0.5, y: 6.35, w: 12.35, h: 0.5, fontFace: FONT, fontSize: 10, color: SUB });
+    // 3+. log table
+    var hdr = ['No.', '日時', '内容', '地点', '前の記録から'].map(function (t) { return { text: t, options: { bold: true, color: 'FFFFFF', fill: { color: NAVY }, fontSize: 12, align: 'center' } }; });
+    var per = 10, pages = Math.max(1, Math.ceil(rows.length / per)), prevT = null;
+    for (var pg = 0; pg < pages; pg++) {
+      var sl = pptx.addSlide({ masterName: 'BODY' }); head(sl, '通過記録' + (pages > 1 ? '（' + (pg + 1) + '/' + pages + '）' : ''));
+      var body = rows.slice(pg * per, pg * per + per).map(function (r, i) {
+        var e = r.e, f = i % 2 ? 'FFFFFF' : 'F3F5F8', what = e.kind === 'turn' ? (e.dir || '曲がる') : (KIND[e.kind] || e.kind);
+        var col = e.kind === 'off' ? 'C4161C' : e.kind === 'arrive' || e.kind === 'start' ? '0E7A4A' : INK;
+        var place = e.name && e.kind === 'turn' ? e.name : e.kind === 'turn' ? '（交差点名なし）' : e.name || '';
+        var ll = e.lat != null ? e.lat.toFixed(5) + ', ' + e.lon.toFixed(5) : '';
+        var gap = prevT != null ? durS(e.t - prevT) : ''; prevT = e.t;
+        return [
+          { text: String(r.no), options: { align: 'center', fill: { color: f } } },
+          { text: dFull(e.t), options: { fill: { color: f } } },
+          { text: what, options: { bold: true, color: col, align: 'center', fill: { color: f } } },
+          { text: [{ text: place, options: { breakLine: !!ll } }, { text: ll, options: { fontSize: 9, color: '8A929E' } }], options: { fill: { color: f } } },
+          { text: gap, options: { align: 'right', fill: { color: f } } }
+        ];
+      });
+      sl.addTable([hdr].concat(body), { x: 0.5, y: 1.25, w: 12.33, colW: [0.75, 3.2, 1.6, 4.98, 1.8], fontFace: FONT, fontSize: 12, color: INK, rowH: 0.47, border: { type: 'solid', pt: 0.5, color: 'E1E5EA' }, valign: 'middle', autoPage: false });
+    }
+    var dn = new Date(s.startT || trip.start);
+    var fname = '輸送実績_' + dn.getFullYear() + p2(dn.getMonth() + 1) + p2(dn.getDate()) + '_' + String(trip.name || '車両').replace(/[\\/:*?"<>|\s]+/g, '') + '.pptx';
+    window.__lastPptx = pptx;
+    return pptx.writeFile({ fileName: fname });
+  }
+
+  /* ---------- controls ---------- */
+  function fsOK() { var e = document.documentElement; return !!((e.requestFullscreen || e.webkitRequestFullscreen) && (document.fullscreenEnabled || document.webkitFullscreenEnabled)); }
+  $('fsBtn').hidden = !fsOK();
+  $('fsBtn').addEventListener('click', function () {
+    var d = document, e = d.documentElement;
+    try { if (d.fullscreenElement || d.webkitFullscreenElement) (d.exitFullscreen || d.webkitExitFullscreen).call(d); else { var pr = (e.requestFullscreen || e.webkitRequestFullscreen).call(e); if (pr && pr.catch) pr.catch(function () {}); } } catch (x) {}
+  });
+  $('followBtn').addEventListener('click', function () { if (follow && focus) { focus = null; if (trailL) { map.removeLayer(trailL); trailL = null; } draw({ now: Date.now(), cars: cars }); } setFollow(true); });
+  $('meBtn').addEventListener('click', function () { if (!me || !map) return; setFollow(false); prog++; map.setView([me.lat, me.lon], Math.max(map.getZoom(), 15)); setTimeout(function () { prog--; }, 900); });
+  $('layerBtn').addEventListener('click', function () { if (!map) return; map.removeLayer(tiles[tileIdx]); tileIdx = (tileIdx + 1) % tiles.length; tiles[tileIdx].addTo(map); $('layerBtn').textContent = tileIdx ? '地図' : '写真'; });
+  $('lTog').addEventListener('click', function () { document.body.classList.toggle('lmin'); setTimeout(function () { sizeVars(); doFollow(true); }, 50); });
+  $('tripsBtn').addEventListener('click', openTrips);
+  $('tripsClose').addEventListener('click', function () { $('tripsSheet').hidden = true; });
   $('gateForm').addEventListener('submit', function (e) {
     e.preventDefault();
     var v = $('code').value.trim(); if (!v) return;
     try { localStorage.setItem(KEY, v); } catch (er) {}
     $('gate').hidden = true; start();
   });
-  function start() { load(); clearInterval(timer); timer = setInterval(load, 10000); }
+  window.addEventListener('resize', function () { sizeVars(); if (map) map.invalidateSize(); doFollow(false); });
   initMap();
+  sizeVars();
+  watchMe();
   start();
 })();
 </script>
