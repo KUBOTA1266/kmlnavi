@@ -235,6 +235,7 @@ body.pmini #toast{bottom:calc(96px + var(--safe-b))}
       <button class="btn" id="kmlOpen">KMLを開く</button>
       <button class="btn" id="clear">全部消す</button>
     </div>
+    <button class="btn" id="clearRoute" hidden style="width:100%;margin-top:8px">経路を全部消す（許可の点線は残す）</button>
     <input type="file" id="dfzFile" hidden>
     <p class="note">地図を長押しすると点を置けます。「binを開く」「tksを開く」で、許可証・申請データの交差点番号からルートを作れます。点はドラッグで動かせます。線を長押しすると、そこに点を足せます。道順は「道順」の ≡ をドラッグして入れ替えられます。あとから足した点は e1、e2 … と表示されます。点をタップすると、名前の変更・削除・線の引き方の切り替えができます。<br>オレンジの丸は、車の種類から見て旋回軌跡を確認したほうがよい曲がり角です（目安）。<br>HEREのキーがないときの道なりの線は、試作用の公開サーバー（OSRM・OpenStreetMap）で、普通車向けの道順です。HEREのトラックのルートも、日本の規制データがすべて入っているとは限りません。どちらの場合も、特殊車両の許可ルートと必ず照らし合わせてください。</p>
     <p class="note">作った線をもとにした運転で起きた事故・損害について、rigvant は責任を負いかねます（利用規約 第6条）。</p>
@@ -1049,7 +1050,7 @@ function fpDecode(s) {
     function add(q, good) { var l2 = ll[ll.length - 1]; if (l2 && Math.abs(l2[0] - q[0]) < 1e-6 && Math.abs(l2[1] - q[1]) < 1e-6) return; ll.push(q); ok.push(good); }
     if (secs) {
       secs.forEach(function (sc, k) {
-        var exp = at[k + 1] > at[k] ? at[k + 1] - at[k] : null, bad = exp != null ? sc.len > exp * 1.35 + 400 : sc.len > H(P[k], P[k + 1]) * 2.5 + 1500;
+        var exp = at[k + 1] > at[k] ? at[k + 1] - at[k] : null, bad = exp != null ? sc.len > exp * 1.25 + 500 : sc.len > H(P[k], P[k + 1]) * 2.5 + 1500;
         if (bad || !sc.ll || sc.ll.length < 2) { fixed++; add(P[k], false); if (exp != null) refSlice(at[k], at[k + 1]).forEach(function (q) { add(q, false); }); add(P[k + 1], false); }
         else sc.ll.forEach(function (q) { add(q, true); });
       });
@@ -1592,7 +1593,7 @@ function fpDecode(s) {
       S.turns.push(mv);
     });
     S.turns.sort(function (a, b) { return a.s - b.s; });
-    var lim = LIMIT[S.veh] || 999, g = m ? L.layerGroup() : null, n = 0;
+    var lim = S.ref ? 999 : (LIMIT[S.veh] || 999), g = m ? L.layerGroup() : null, n = 0;   // from a permit: those turns are already allowed
     S.turns.forEach(function (t) {
       if (Math.abs(t.deg) < lim) return;
       n++; t.check = true;
@@ -1611,9 +1612,10 @@ function fpDecode(s) {
     var line = fullLine(), d = llDist(line), wait = S.legs.some(function (l) { return l.state === 'wait'; });
     $('stDist').textContent = fmtKm(d);
     $('stPts').textContent = String(S.pts.length);
-    $('stTurn').textContent = (S.veh === 'car' ? '—' : (S.nCheck || 0) + 'か所');
+    $('stTurn').textContent = (S.ref ? '許可済み' : S.veh === 'car' ? '—' : (S.nCheck || 0) + 'か所');
     var ok = S.pts.length >= 2 && !wait;
     ['goNav', 'share', 'save', 'dfzSave'].forEach(function (id) { $(id).disabled = !ok; });
+    $('clearRoute').hidden = !(S.ref && S.pts.length);
     $('hint').textContent = !S.pts.length ? '地図を長押しして、出発地を置いてください。'
       : S.pts.length === 1 ? '次に、通りたい道の先を長押ししてください。最後に置いた点が到着地になります。'
       : wait ? '道なりの線を計算しています…'
@@ -2051,11 +2053,40 @@ function fpDecode(s) {
   }
   // ファイルを読み込む: dfz (numbers only) / 許可証 .bin・申請 .tks (numbers, names, start and goal) -> pins joined along the 便覧 roads
   function needPro() { if (S.srv && !S.pro) { openPay('dfz'); return false; } return true; }
+  // ZIP (.tksz): the central directory, then each file (stored, or deflate through DecompressionStream)
+  function isZip(u8) { return u8.length > 30 && u8[0] === 0x50 && u8[1] === 0x4b && u8[2] === 3 && u8[3] === 4; }
+  function unzip(u8) {
+    var dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength), e = -1, list = [];
+    for (var i = u8.length - 22; i >= Math.max(0, u8.length - 66000); i--) if (dv.getUint32(i, true) === 0x06054b50) { e = i; break; }
+    if (e < 0) return Promise.reject('zip');
+    var n = dv.getUint16(e + 10, true), p = dv.getUint32(e + 16, true);
+    for (var k = 0; k < n && p + 46 <= u8.length && dv.getUint32(p, true) === 0x02014b50; k++) {
+      var meth = dv.getUint16(p + 10, true), csz = dv.getUint32(p + 20, true), nl = dv.getUint16(p + 28, true), xl = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true), lo = dv.getUint32(p + 42, true), name = '';
+      try { name = new TextDecoder().decode(u8.subarray(p + 46, p + 46 + nl)); } catch (e1) {}
+      var st = lo + 30 + dv.getUint16(lo + 26, true) + dv.getUint16(lo + 28, true);
+      list.push({ name: name, meth: meth, data: u8.subarray(st, st + csz) });
+      p += 46 + nl + xl + cl;
+    }
+    return Promise.all(list.map(function (f) {
+      if (f.meth === 0) return { name: f.name, data: f.data };
+      if (f.meth !== 8 || typeof DecompressionStream !== 'function') return { name: f.name, data: null };
+      return new Response(new Blob([f.data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()
+        .then(function (b) { return { name: f.name, data: new Uint8Array(b) }; }, function () { return { name: f.name, data: null }; });
+    }));
+  }
   function readRouteFile(file) {
     file.arrayBuffer().then(function (buf) {
       var u8 = new Uint8Array(buf), routes = null, head = '';
       try { head = new TextDecoder().decode(u8.subarray(0, Math.min(u8.length, 4000))); } catch (e9) {}
       if (/\.kml$/i.test(file.name) || /<kml[\s>]/i.test(head)) { importKml(new TextDecoder().decode(u8), file.name); return; }
+      if (isZip(u8)) {   // .tksz (ZIP): open the .bin / .tks / .dfz inside it the same way
+        unzip(u8).then(function (fs) {
+          var f = fs.filter(function (x) { return x.data && /\.(bin|tks|dfz)$/i.test(x.name); })[0] || fs.filter(function (x) { return x.data && /\.kml$/i.test(x.name); })[0];
+          if (!f) { toast('この中に bin・tks・dfz が見つかりませんでした'); return; }
+          readRouteFile(new File([f.data], f.name.split('/').pop()));
+        }, function () { toast('このファイルを開けませんでした'); });
+        return;
+      }
       if (!needPro()) return;
       if (LZH.isLzh(u8)) {   // .tks（申請書ファイル）・許可証データ（.lzh）: LHA packs the .bin inside
         var inner = []; try { inner = LZH.read(u8); } catch (e0) { inner = []; }
@@ -2295,7 +2326,7 @@ function fpDecode(s) {
       if (typeof done === 'function') done(ids.length, gaps);
     }, function (e) { $('busy').hidden = !S.busy && !S.queue.length; bnFail(e); });
   }
-  var CONV = { tks: ['tks からルートを作る', 'tks（申請書ファイル）'], bin: ['許可証のファイルを KML で開く', 'bin・tks・dfz・lzh'], dfz: ['dfz からルートを作る', 'dfz（経路情報データ）'], b2d: ['bin・tks を dfz に変換', 'bin・tks・lzh'] };
+  var CONV = { tks: ['tks からルートを作る', 'tks（申請書ファイル）'], bin: ['許可証のファイルを KML で開く', 'bin・tks・tksz・dfz・lzh'], dfz: ['dfz からルートを作る', 'dfz（経路情報データ）'], b2d: ['bin・tks を dfz に変換', 'bin・tks・tksz・lzh'] };
   function convInit() {
     var m = /#conv=(tks|bin|dfz|b2d)\b/.exec(location.hash); if (!m) return;
     S.conv = m[1];
@@ -2644,6 +2675,12 @@ function fpDecode(s) {
     $('clear').addEventListener('click', function () { if (!S.pts.length && !S.ref) return; pushHist(); S.pts = []; S.legs = []; S.ref = S.refN = null; rebuild(); save(); toast('全部消しました（「元に戻す」で戻せます）'); });
     $('save').addEventListener('click', function () { if (S.srv && !S.pro) { openPay('kml'); return; } download(); });
     $('dfzSave').addEventListener('click', function () { writeDfz(); });
+    // the points and lines go; the permit's dotted line (S.ref) stays, to draw along it again by hand
+    $('clearRoute').addEventListener('click', function () {
+      if (!S.pts.length) return;
+      pushHist(); S.pts = []; S.legs = []; S.queue = []; S.offMsg = null; rebuild(); save();
+      toast('点と線を消しました。オレンジの点線（許可の経路）は残っています。長押しで点を置いて引き直してください（「元に戻す」で戻せます）');
+    });
     $('binOpen').addEventListener('click', function () { if (needPro()) $('dfzFile').click(); });
     $('tksOpen').addEventListener('click', function () { if (needPro()) $('dfzFile').click(); });
     $('kmlOpen').addEventListener('click', function () { $('dfzFile').click(); });
