@@ -58,6 +58,7 @@ h2{margin:2px 0 12px;font-size:20px}
 .ph img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .ph .cap{position:absolute;left:4px;bottom:4px;background:rgba(0,0,0,.6);color:#fff;font-size:12px;padding:2px 6px;border-radius:6px}
 .ph .del{position:absolute;right:4px;top:4px;width:30px;height:30px;border-radius:15px;border:0;background:rgba(0,0,0,.65);color:#fff;font-size:16px;line-height:1}
+.ph .rot{position:absolute;right:4px;bottom:4px;min-width:44px;height:34px;border-radius:17px;border:0;background:rgba(255,255,255,.92);color:#0f172a;font-size:15px;font-weight:800;padding:0 8px}
 #mini{height:220px;border-radius:12px;overflow:hidden;border:1.5px solid var(--line)}
 .note{font-size:13px;color:var(--sub);line-height:1.5}
 .list{list-style:none;margin:0;padding:0}
@@ -99,7 +100,7 @@ h2{margin:2px 0 12px;font-size:20px}
 <script>
 (function () {
   'use strict';
-  var VER = 'v0.1.1';
+  var VER = 'v0.1.2';
   var $ = function (id) { return document.getElementById(id); };
   var KEY = 'kroute.proj';
   var S = { proj: null, map: null, layers: {}, gps: null, gpsAcc: null, follow: false, edit: null, near: null, nearSkip: {}, photoSlot: null, mini: null, pdf: null };
@@ -129,17 +130,66 @@ h2{margin:2px 0 12px;font-size:20px}
   function phDel(id) { return tx('readwrite', function (st) { st.delete(id); }); }
   var URLS = {};
   function phUrl(id) { if (URLS[id]) return Promise.resolve(URLS[id]); return phGet(id).then(function (b) { return b ? (URLS[id] = URL.createObjectURL(b)) : ''; }); }
+  // the orientation written in a JPEG by the phone (1 upright, 3 upside down, 6 turned right, 8 turned left)
+  function exifOrient(buf) {
+    try {
+      var v = new DataView(buf); if (v.getUint16(0) !== 0xFFD8) return 1;
+      var o = 2;
+      while (o + 4 < v.byteLength) {
+        var mk = v.getUint16(o), ln = v.getUint16(o + 2);
+        if (mk === 0xFFE1 && v.getUint32(o + 4) === 0x45786966) {
+          var tt = o + 10, le = v.getUint16(tt) === 0x4949, ifd = tt + v.getUint32(tt + 4, le), n = v.getUint16(ifd, le);
+          for (var i = 0; i < n; i++) { var e = ifd + 2 + i * 12; if (v.getUint16(e, le) === 0x0112) return v.getUint16(e + 8, le); }
+          return 1;
+        }
+        if ((mk & 0xFF00) !== 0xFF00) break;
+        o += 2 + ln;
+      }
+    } catch (e) {}
+    return 1;
+  }
+  var AUTO_ORIENT = null;   // does this browser already turn photos by their EXIF? (a 2x1 picture marked "turned right" then reads 1x2)
+  function autoOrient() {
+    if (AUTO_ORIENT) return AUTO_ORIENT;
+    return (AUTO_ORIENT = new Promise(function (res) {
+      var im = new Image();
+      im.onload = function () { res(im.width === 1 && im.height === 2); }; im.onerror = function () { res(true); };
+      im.src = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/4QAiRXhpZgAATU0AKgAAAAgAAQESAAMAAAABAAYAAAAAAAD/2wCEAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAf/AABEIAAEAAgMBEQACEQEDEQH/xABKAAEAAAAAAAAAAAAAAAAAAAALEAEAAAAAAAAAAAAAAAAAAAAAAQEAAAAAAAAAAAAAAAAAAAAAEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwA/8H//2Q==';
+    }));
+  }
   function shrink(file) {
-    return new Promise(function (res, rej) {
-      var u = URL.createObjectURL(file), im = new Image();
-      im.onload = function () {
-        var k = Math.min(1, 1600 / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement('canvas');
-        c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k);
-        c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); URL.revokeObjectURL(u);
-        c.toBlob(function (b) { b ? res(b) : rej(new Error('jpeg')); }, 'image/jpeg', 0.86);
-      };
-      im.onerror = function () { URL.revokeObjectURL(u); rej(new Error('image')); };
-      im.src = u;
+    return Promise.all([file.arrayBuffer ? file.arrayBuffer() : Promise.resolve(new ArrayBuffer(0)), autoOrient()]).then(function (r) {
+      var or = exifOrient(r[0]), auto = r[1];
+      return new Promise(function (res, rej) {
+        var u = URL.createObjectURL(file), im = new Image();
+        im.onload = function () {
+          var w = im.naturalWidth, h = im.naturalHeight, k = Math.min(1, 1600 / Math.max(w, h)), W2 = Math.round(w * k), H2 = Math.round(h * k);
+          var turn = auto ? 1 : or, side = turn === 6 || turn === 8, c = document.createElement('canvas'), g = c.getContext('2d');
+          c.width = side ? H2 : W2; c.height = side ? W2 : H2;
+          if (turn === 3) { g.translate(W2, H2); g.rotate(Math.PI); }
+          else if (turn === 6) { g.translate(H2, 0); g.rotate(Math.PI / 2); }
+          else if (turn === 8) { g.translate(0, W2); g.rotate(-Math.PI / 2); }
+          g.drawImage(im, 0, 0, W2, H2); URL.revokeObjectURL(u);
+          c.toBlob(function (b) { b ? res(b) : rej(new Error('jpeg')); }, 'image/jpeg', 0.86);
+        };
+        im.onerror = function () { URL.revokeObjectURL(u); rej(new Error('image')); };
+        im.src = u;
+      });
+    });
+  }
+  function rotate90(id) {   // turn a kept photo 90° to the right (for the rare photo that is still wrong)
+    return phGet(id).then(function (b) {
+      if (!b) return;
+      return new Promise(function (res) {
+        var u = URL.createObjectURL(b), im = new Image();
+        im.onload = function () {
+          var c = document.createElement('canvas'), g = c.getContext('2d'); c.width = im.naturalHeight; c.height = im.naturalWidth;
+          g.translate(c.width, 0); g.rotate(Math.PI / 2); g.drawImage(im, 0, 0); URL.revokeObjectURL(u);
+          c.toBlob(function (nb) { phPut(id, nb).then(function () { if (URLS[id]) { URL.revokeObjectURL(URLS[id]); delete URLS[id]; } res(); }); }, 'image/jpeg', 0.9);
+        };
+        im.onerror = function () { URL.revokeObjectURL(u); res(); };
+        im.src = u;
+      });
     });
   }
   /* ---------- the route: where along it is a point ---------- */
@@ -387,9 +437,10 @@ h2{margin:2px 0 12px;font-size:20px}
     box.innerHTML = '';
     for (var i = 0; i < n; i++) (function (i) {
       var f = p.photos[i], d = document.createElement('div'); d.className = 'ph';
-      d.innerHTML = f ? '<span class="cap">' + esc(sl[i] || '') + '</span><button class="del" aria-label="写真を消す">×</button>' : '📷<br><span style="font-size:12px">' + esc(sl[i] || '写真') + '</span>';
+      d.innerHTML = f ? '<span class="cap">' + esc(sl[i] || '') + '</span><button class="del" aria-label="写真を消す">×</button><button class="rot" aria-label="写真を右に90度回す">↻ 回す</button>' : '📷<br><span style="font-size:12px">' + esc(sl[i] || '写真') + '</span>';
       if (f) phUrl(f.id).then(function (u) { if (u) { var im = new Image(); im.src = u; im.alt = ''; d.insertBefore(im, d.firstChild); } });
       d.onclick = function (e) {
+        if (e.target.classList.contains('rot')) { e.stopPropagation(); rotate90(f.id).then(function () { phRender(p); toast('写真を回しました'); }); return; }
         if (e.target.classList.contains('del')) { if (!confirm('この写真を消しますか？')) return; phDel(f.id).catch(function () {}); p.photos.splice(i, 1); save(); phRender(p); return; }
         S.photoSlot = { id: p.id, i: i }; $('fCam').click();
       };
