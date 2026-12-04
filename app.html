@@ -240,7 +240,7 @@ body.navon .leaflet-bottom{bottom:0}
 </header>
 
 <section id="start" class="sheet">
-  <h1>KMLナビ <span class="free">無料版</span> <small style="font-weight:400;font-size:12px;color:#888">v1.3.1</small></h1>
+  <h1>KMLナビ <span class="free">無料版</span> <small style="font-weight:400;font-size:12px;color:#888">v1.3.2</small></h1>
   <p class="lead">KMLの線どおりにだけ案内するナビです。勝手にルートを引き直しません。</p>
   <div class="stack">
     <button id="openBtn" class="btn primary">KMLファイルを開く</button>
@@ -372,7 +372,7 @@ body.navon .leaflet-bottom{bottom:0}
 <input id="file" type="file" hidden>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-<script src="radio.js?v=1.3.1"></script>
+<script src="radio.js?v=1.3.2"></script>
 <script>
 (function (root) {
   'use strict';
@@ -582,10 +582,21 @@ body.navon .leaflet-bottom{bottom:0}
   Matcher.prototype.update = function (fix) {
     var r = this.r, p = project(r, fix);
     var heading = (fix.heading != null && isFinite(fix.heading) && (fix.speed || 0) > 2.5) ? fix.heading : null;
-    var res;
+    var res, gapMs = (this.lastT && fix.t) ? fix.t - this.lastT : 0, jumpFrom = null;
     if (this.s == null || !this.locked) res = search(r, p, this.minS || 0, r.total, null, true);
-    else {
-      var ahead = this.off ? 3000 : Math.max(800, (fix.speed || 15) * 40);
+    else if (gapMs > 30000) {
+      // the page was not running (another app, screen off): the car can be far along. look as far ahead as it could have driven
+      var g = search(r, p, this.s - 150, this.s + 1500 + 45 * gapMs / 1000, null, false, null);
+      var gtol = Math.max(30, Math.min(80, (fix.acc || 10) * 1.5)); if (g && g.conn) gtol = Math.max(gtol, 150);
+      if (g && g.d <= gtol) {
+        jumpFrom = { s: this.s, t: this.lastT };
+        this.s = g.s; this.off = false; this.bad = 0; this.good = 1; this.offMeters = 0; this.lastT = fix.t;
+        this.last = { s: this.s, d: g.d, off: false, ev: 'jump', near: g, tol: gtol, jump: jumpFrom };
+        return this.last;
+      }
+    }
+    if (!res && this.s != null && this.locked) {
+      var ahead = this.off ? Math.max(3000, this.offMeters + 3000) : Math.max(800, (fix.speed || 15) * 40);
       var back = this.off ? 50 : 150;
       var sref = this.off ? this.s + Math.min(2500, this.offMeters) : this.s;
       res = search(r, p, this.s - back, this.s + ahead, heading, false, sref);
@@ -1506,6 +1517,7 @@ body.navon .leaflet-bottom{bottom:0}
     S.lastFix = fix;
     if (mr.approach) { render(fix, mr, null, spd); return; }
     if (mr.ev === 'join') { S.guide.reset(mr.s); speak('ルートに入りました。案内を始めます'); }
+    if (mr.ev === 'jump') { S.guide.reset(mr.s); toast('ナビの画面が出ていなかった間は、位置が取れていません。通った交差点は、時刻を推定して記録しました'); }
     var gr = S.guide.update(mr.s, spd);
     tripStep(fix, mr);
     if (mr.ev === 'off') { alarm(); speak('ルートから外れました。安全な場所に止まって、確認してください', true); S.lastAlarm = now; S.lastOffSay = now; }
@@ -1890,12 +1902,19 @@ body.navon .leaflet-bottom{bottom:0}
       if (!TR.joined) { TR.joined = true; tripEv('start', { name: '出発', lat: fix.lat, lon: fix.lon, s: mr.s, t: now }); }
     }
     if (TR.tk == null) return;
+    // the page did not run for a while (another app / screen off): no fixes came. turns passed in that time get a time from before and after
+    var jf = TR.lastT && now - TR.lastT > 45000 ? { s: TR.lastS, t: TR.lastT, lat: TR.lastLat, lon: TR.lastLon } : null;
+    var est = jf && mr.s != null && jf.s != null && mr.s > jf.s + 20;
+    var at = function (s) { if (!est) return now; var f = Math.max(0, Math.min(1, (s - jf.s) / (mr.s - jf.s))); return Math.round(jf.t + f * (now - jf.t)); };
+    if (jf) tripEv('gap', { name: '記録が途切れた（ナビの画面が出ていなかった）', lat: jf.lat, lon: jf.lon, s: jf.s, t: jf.t + 1000 });
     while (TR.tk < g.k && TR.tk < S.turns.length) {
       var t = S.turns[TR.tk], w = tinfo(TR.tk);
-      tripEv('turn', { name: w.name, dir: word(t.dir), lat: t.lat, lon: t.lon, s: t.s, t: now });
+      tripEv('turn', { name: w.name, dir: word(t.dir) + (est ? '（推定）' : ''), lat: t.lat, lon: t.lon, s: t.s, t: at(t.s) });
       TR.tk++;
     }
-    while (TR.tseg < g.seg) { var sg = r.segs[TR.tseg]; if (sg && sg.end) tripEv('stop', { name: sg.end, lat: fix.lat, lon: fix.lon, s: sg.endS, t: now }); TR.tseg++; }
+    while (TR.tseg < g.seg) { var sg = r.segs[TR.tseg]; if (sg && sg.end) tripEv('stop', { name: sg.end + (est ? '（時刻は推定）' : ''), lat: est ? KN.pointAt(r, sg.endS).lat : fix.lat, lon: est ? KN.pointAt(r, sg.endS).lon : fix.lon, s: sg.endS, t: at(sg.endS) }); TR.tseg++; }
+    if (jf) tripEv('resume', { name: '記録が戻った', lat: fix.lat, lon: fix.lon, s: mr.s, t: now });
+    TR.lastT = now; TR.lastLat = fix.lat; TR.lastLon = fix.lon; if (!mr.off && mr.s != null) TR.lastS = mr.s;
     if (mr.ev === 'off') tripEv('off', { name: 'ルートから外れた', lat: fix.lat, lon: fix.lon, s: mr.s, t: now });
     else if (mr.ev === 'back') tripEv('back', { name: 'ルートに戻った', lat: fix.lat, lon: fix.lon, s: mr.s, t: now });
   }

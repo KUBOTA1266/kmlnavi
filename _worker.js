@@ -545,7 +545,7 @@ async function tripPost(db, b, now) {
   (Array.isArray(b.ev) ? b.ev.slice(0, 60) : []).forEach((e) => {
     const seq = Math.round(Number(e && e.seq));
     if (!isFinite(seq) || seq < 1) return;
-    const kind = ['start', 'turn', 'stop', 'off', 'back', 'arrive', 'end'].indexOf(e.kind) >= 0 ? e.kind : 'note';
+    const kind = ['start', 'turn', 'stop', 'off', 'back', 'arrive', 'end', 'gap', 'resume'].indexOf(e.kind) >= 0 ? e.kind : 'note';
     st.push(db.prepare('INSERT OR REPLACE INTO ev (trip, seq, kind, name, dir, lat, lon, s, t) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
       .bind(trip, seq, kind, fstr(e.name, 40), fstr(e.dir, 10), fnum(e.lat, -90, 90), fnum(e.lon, -180, 180), fnum(e.s, -1e4, 1e7), clampT(e.t)));
     if (kind === 'arrive' || kind === 'end') st.push(db.prepare('UPDATE trips SET end = ? WHERE trip = ?').bind(clampT(e.t), trip));
