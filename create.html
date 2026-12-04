@@ -229,6 +229,7 @@ body.pmini #toast{bottom:calc(96px + var(--safe-b))}
       <button class="btn" id="save" disabled>KMLを保存</button>
       <button class="btn" id="dfzSave" disabled>dfzで保存</button>
     </div>
+    <button class="btn" id="mapPdf" disabled style="width:100%;margin-top:8px">🗺 地図をPDFで保存（全体図＋詳細図）</button>
     <div class="grid2">
       <button class="btn" id="binOpen">binを開く</button>
       <button class="btn" id="tksOpen">tksを開く</button>
@@ -1801,7 +1802,7 @@ function fpDecode(s) {
     $('stPts').textContent = String(S.pts.length);
     $('stTurn').textContent = (S.ref ? '許可済み' : S.veh === 'car' ? '—' : (S.nCheck || 0) + 'か所');
     var ok = S.pts.length >= 2 && !wait;
-    ['goNav', 'share', 'save', 'dfzSave'].forEach(function (id) { $(id).disabled = !ok; });
+    ['goNav', 'share', 'save', 'dfzSave', 'mapPdf'].forEach(function (id) { $(id).disabled = !ok; });
     $('clearRoute').hidden = !(S.ref && S.pts.length);
     $('hint').textContent = !S.pts.length ? '地図を長押しして、出発地を置いてください。'
       : S.pts.length === 1 ? '次に、通りたい道の先を長押ししてください。最後に置いた点が到着地になります。'
@@ -2283,7 +2284,7 @@ function fpDecode(s) {
     file.arrayBuffer().then(function (buf) {
       var u8 = new Uint8Array(buf), routes = null, head = '';
       try { head = new TextDecoder().decode(u8.subarray(0, Math.min(u8.length, 4000))); } catch (e9) {}
-      if (/\.kml$/i.test(file.name) || /<kml[\s>]/i.test(head)) { importKml(new TextDecoder().decode(u8), file.name); return; }
+      if (/\.kml$/i.test(file.name) || /<kml[\s>]/i.test(head)) { if (S.conv === 'map') { S.conv = null; mapFromKml(new TextDecoder().decode(u8), file.name); return; } importKml(new TextDecoder().decode(u8), file.name); return; }
       if (isZip(u8)) {   // .tksz (ZIP): open the .bin / .tks / .dfz inside it the same way
         unzip(u8).then(function (fs) {
           var f = fs.filter(function (x) { return x.data && /\.(bin|tks|dfz)$/i.test(x.name); })[0] || fs.filter(function (x) { return x.data && /\.kml$/i.test(x.name); })[0];
@@ -2297,6 +2298,21 @@ function fpDecode(s) {
         var inner = []; try { inner = LZH.read(u8); } catch (e0) { inner = []; }
         for (var ii = 0; ii < inner.length && !(routes && routes.length); ii++) { if (inner[ii].data) { try { routes = TKS.parse(inner[ii].data); } catch (e1) { routes = null; } } }
       } else { try { routes = TKS.parse(u8); } catch (e) { routes = null; } }
+      if (S.conv === 'map') {   // straight to the map PDF
+        S.conv = null;
+        if (routes && routes.length) {
+          S.tksRoutes = routes; S.tksName = file.name;
+          if (routes.length === 1) { mapFromPermit(0); return; }
+          modal('<h2>どの経路の地図にしますか</h2><p>このファイルには経路が ' + routes.length + ' 本入っています。</p>' +
+            routes.map(function (r, i) { return '<button class="btn" data-act="m2Pick" data-i="' + i + '">経路' + esc(r.no) + '：' + esc(short(r.from) || '出発地') + ' → ' + esc(short(r.to) || '目的地') + '</button>'; }).join('') +
+            '<button class="btn" data-act="close">閉じる</button>');
+          return;
+        }
+        var t2 = ''; try { t2 = new TextDecoder().decode(u8); } catch (e3) {}
+        var p2 = t2.replace(/\s+/g, '').split(',').filter(Boolean);
+        if (p2.length >= 3 && /^\d+$/.test(p2[0])) { mapFromIds(p2.slice(1), null, null, {}, file.name.replace(/\.[^.]+$/, ''), '', ''); return; }
+        toast('このファイルからは経路を読めませんでした（bin・tks・dfz・KML を選んでください）'); return;
+      }
       if (S.conv === 'b2d') {
         S.conv = null;
         if (!routes || !routes.length) { toast('このファイルからは経路を読めませんでした（bin・tks のファイルを選んでください）'); return; }
@@ -2694,13 +2710,13 @@ function fpDecode(s) {
       if (typeof done === 'function') done(ids.length, gaps);
     }, function (e) { $('busy').hidden = !S.busy && !S.queue.length; bnFail(e); });
   }
-  var CONV = { tks: ['tks からルートを作る', 'tks（申請書ファイル）'], bin: ['許可証のファイルを KML で開く', 'bin・tks・tksz・dfz・lzh'], dfz: ['dfz からルートを作る', 'dfz（経路情報データ）'], b2d: ['bin・tks を dfz に変換', 'bin・tks・tksz・lzh'] };
+  var CONV = { tks: ['tks からルートを作る', 'tks（申請書ファイル）'], bin: ['許可証のファイルを KML で開く', 'bin・tks・tksz・dfz・lzh'], dfz: ['dfz からルートを作る', 'dfz（経路情報データ）'], map: ['ファイルから地図をPDFで作る', 'bin・tks・tksz・dfz・KML'], b2d: ['bin・tks を dfz に変換', 'bin・tks・tksz・lzh'] };
   function convInit() {
-    var m = /#conv=(tks|bin|dfz|b2d)\b/.exec(location.hash); if (!m) return;
+    var m = /#conv=(tks|bin|dfz|b2d|map)\b/.exec(location.hash); if (!m) return;
     S.conv = m[1];
     try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
     var T = CONV[S.conv];
-    modal('<h2>' + T[0] + '</h2><p>' + T[1] + ' のファイルを選んでください。' + (S.conv === 'b2d' ? '許可証の交差点番号を通る順に使い、間に入る交差点は道路情報便覧の道のつながりで足して dfz にします（地図の線は使わないので、ずれは入りません）。' : '交差点番号の場所に点を置いて、道なりに線を引きます。KMLの保存は、地図で確かめてからです。') + '</p>' +
+    modal('<h2>' + T[0] + '</h2><p>' + T[1] + ' のファイルを選んでください。' + (S.conv === 'b2d' ? '許可証の交差点番号を通る順に使い、間に入る交差点は道路情報便覧の道のつながりで足して dfz にします（地図の線は使わないので、ずれは入りません）。' : S.conv === 'map' ? '選ぶだけで、1枚目に全体図、2枚目から曲がる所の詳細図のPDFを作ります（線は引きません。許可証・dfzは交差点を便覧の道でつないだ線、KMLはその線です）。' : '交差点番号の場所に点を置いて、道なりに線を引きます。KMLの保存は、地図で確かめてからです。') + '</p>' +
       '<button class="btn primary" data-act="convPick">ファイルを選ぶ</button><button class="btn" data-act="close">やめて、地図でルートを作る</button>');
   }
   function whenReady(cb) {   // after the road lines are calculated (at most 30 s)
@@ -2910,6 +2926,352 @@ function fpDecode(s) {
   }
   var WHY = { truck: 'トラック・トレーラーの大きさ・重さを考えたルートは、プロ版の機能です。', kml: 'KMLの保存と、人に送る（SMSなど）機能は、プロ版の機能です。', dfz: '特車申請のdfzの保存と、許可証（bin・tks）を開く機能は、プロ版の機能です。' };
   function modal(html) { $('mbox').innerHTML = html; $('modal').hidden = false; }
+
+  /* ---------- 地図をPDFで保存：1枚目は全体図、2枚目から曲がる所の詳細図（国土地理院の地図） ---------- */
+  var MP = { W: 1754, H: 1240, TOP: 96, BOT: 52, tiles: {} };   // A4 landscape at 150 dpi, a band on top and at the bottom
+  function mpPx(lat, lon, z) {
+    var n = 256 * Math.pow(2, z), sn = Math.sin(lat * Math.PI / 180);
+    return [(lon + 180) / 360 * n, (0.5 - Math.log((1 + sn) / (1 - sn)) / (4 * Math.PI)) * n];
+  }
+  function mpMpp(lat, z) { return 156543.034 * Math.cos(lat * Math.PI / 180) / Math.pow(2, z); }   // metres per pixel
+  function mpTile(z, x, y) {
+    var n = Math.pow(2, z); x = ((x % n) + n) % n; if (y < 0 || y >= n) return Promise.resolve(null);
+    var u = 'https://cyberjapandata.gsi.go.jp/xyz/std/' + z + '/' + x + '/' + y + '.png';
+    if (MP.tiles[u]) return MP.tiles[u];
+    return (MP.tiles[u] = new Promise(function (res) {
+      var im = new Image(); im.crossOrigin = 'anonymous';
+      var to = setTimeout(function () { res(null); }, 15000);
+      im.onload = function () { clearTimeout(to); res(im); }; im.onerror = function () { clearTimeout(to); res(null); };
+      im.src = u;
+    }));
+  }
+  function mpPool(jobs, n, tick) {   // run promise makers, n at a time
+    var i = 0, done = 0, out = [];
+    return new Promise(function (res) {
+      if (!jobs.length) { res(out); return; }
+      function next() {
+        if (i >= jobs.length) return;
+        var k = i++;
+        jobs[k]().then(function (v) { out[k] = v; }, function () { out[k] = null; }).then(function () { done++; if (tick) tick(done, jobs.length); if (done === jobs.length) res(out); else next(); });
+      }
+      for (var j = 0; j < n; j++) next();
+    });
+  }
+  // a page: the map tiles for a centre and zoom, then the route, the points and the bands
+  function mpPage(fr, D, tick) {
+    var c = document.createElement('canvas'); c.width = MP.W; c.height = MP.H;
+    var g = c.getContext('2d'), mw = MP.W, mh = MP.H - MP.TOP - MP.BOT;
+    var cp = mpPx(fr.lat, fr.lon, fr.z), ox = cp[0] - mw / 2, oy = cp[1] - mh / 2;
+    var P = function (q) { var t = mpPx(q[0], q[1], fr.z); return [t[0] - ox, t[1] - oy + MP.TOP]; };
+    var jobs = [];
+    for (var tx = Math.floor(ox / 256); tx <= Math.floor((ox + mw) / 256); tx++)
+      for (var ty = Math.floor(oy / 256); ty <= Math.floor((oy + mh) / 256); ty++)
+        (function (tx, ty) { jobs.push(function () { return mpTile(fr.z, tx, ty).then(function (im) { return { im: im, x: tx * 256 - ox, y: ty * 256 - oy + MP.TOP }; }); }); })(tx, ty);
+    return mpPool(jobs, 6, tick).then(function (ts) {
+      g.fillStyle = '#f2efe9'; g.fillRect(0, 0, MP.W, MP.H);
+      var miss = 0;
+      g.save(); g.beginPath(); g.rect(0, MP.TOP, mw, mh); g.clip();
+      ts.forEach(function (t) { if (t && t.im) g.drawImage(t.im, t.x, t.y); else miss++; });
+      // the other pages' areas (on the whole map)
+      (fr.boxes || []).forEach(function (b) {
+        var a = P([b.n, b.w]), e = P([b.s, b.e]);
+        g.strokeStyle = 'rgba(120,40,160,.85)'; g.lineWidth = 2.5; g.setLineDash([10, 6]); g.strokeRect(a[0], a[1], e[0] - a[0], e[1] - a[1]); g.setLineDash([]);
+        g.font = 'bold 22px ' + MPF; var t = String(b.no), tw = g.measureText(t).width + 12;
+        g.fillStyle = 'rgba(120,40,160,.9)'; g.fillRect(a[0], a[1], tw, 28); g.fillStyle = '#fff'; g.textBaseline = 'middle'; g.fillText(t, a[0] + 6, a[1] + 14);
+      });
+      // the route: a white edge, then the line, then arrows for the way to go
+      var pts = D.line.map(P);
+      g.lineJoin = 'round'; g.lineCap = 'round';
+      g.strokeStyle = 'rgba(255,255,255,.9)'; g.lineWidth = fr.z >= 14 ? 12 : 8; mpPath(g, pts); g.stroke();
+      g.strokeStyle = 'rgba(21,94,214,.88)'; g.lineWidth = fr.z >= 14 ? 7 : 4.5; mpPath(g, pts); g.stroke();
+      if (fr.z >= 13) mpArrows(g, pts, 170);
+      // points: turns (numbered), named points, start, goal; labels kept apart
+      var boxes = [];
+      var label = function (xy, text, col, force) {
+        if (!text) return;
+        g.font = 'bold 21px ' + MPF; var tw = g.measureText(text).width + 14, th = 30;
+        var tries = [[14, -th - 6], [14, 8], [-tw - 14, -th - 6], [-tw - 14, 8], [-tw / 2, -th - 18], [-tw / 2, 18]];
+        for (var i = 0; i < tries.length; i++) {
+          var r = [xy[0] + tries[i][0], xy[1] + tries[i][1], tw, th];
+          if (r[0] < 2 || r[0] + tw > mw - 2 || r[1] < MP.TOP + 2 || r[1] + th > MP.TOP + mh - 2) continue;
+          if (!force && boxes.some(function (b) { return r[0] < b[0] + b[2] && b[0] < r[0] + r[2] && r[1] < b[1] + b[3] && b[1] < r[1] + r[3]; })) continue;
+          boxes.push(r);
+          g.strokeStyle = col; g.lineWidth = 1.5; g.beginPath(); g.moveTo(xy[0], xy[1]); g.lineTo(r[0] + (tries[i][0] < 0 ? tw : 0), r[1] + th / 2); g.stroke();
+          g.fillStyle = 'rgba(255,255,255,.95)'; g.fillRect(r[0], r[1], tw, th); g.strokeRect(r[0], r[1], tw, th);
+          g.fillStyle = '#111'; g.textBaseline = 'middle'; g.fillText(text, r[0] + 7, r[1] + th / 2 + 1);
+          return;
+        }
+      };
+      var inMap = function (xy) { return xy[0] > -20 && xy[0] < mw + 20 && xy[1] > MP.TOP - 20 && xy[1] < MP.TOP + mh + 20; };
+      var ends = [[D.from, '#1b8a3a', 'S', '出発：' + D.fromName], [D.to, '#c62828', 'G', '到着：' + D.toName]];
+      ends.forEach(function (e) { var xy = P(e[0]); if (inMap(xy)) boxes.push([xy[0] - 18, xy[1] - 18, 36, 36]); });
+      ends.forEach(function (e) { var xy = P(e[0]); if (inMap(xy)) label(xy, e[3], e[1], true); });
+      D.keys.forEach(function (k) {
+        if (k.end) return;
+        var xy = P([k.lat, k.lon]); if (!inMap(xy)) return;
+        g.fillStyle = k.turn ? '#ff7b00' : '#6a1b9a'; g.strokeStyle = '#fff'; g.lineWidth = 2.5;
+        g.beginPath(); g.arc(xy[0], xy[1], fr.z >= 14 ? 9 : 6, 0, Math.PI * 2); g.fill(); g.stroke();
+        if (fr.z >= 14 || k.name) label(xy, (k.name || '') + (fr.z >= 14 && k.turn ? (k.name ? '（' : '') + (k.deg > 0 ? '右折' : '左折') + (k.name ? '）' : '') : ''), k.turn ? '#ff7b00' : '#6a1b9a', false);
+      });
+      ends.forEach(function (e) {
+        var xy = P(e[0]); if (!inMap(xy)) return;
+        g.fillStyle = e[1]; g.strokeStyle = '#fff'; g.lineWidth = 3; g.beginPath(); g.arc(xy[0], xy[1], 16, 0, Math.PI * 2); g.fill(); g.stroke();
+        g.fillStyle = '#fff'; g.font = 'bold 20px ' + MPF; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(e[2], xy[0], xy[1] + 1); g.textAlign = 'start';
+      });
+      g.restore();
+      // bands
+      g.fillStyle = '#fff'; g.fillRect(0, 0, MP.W, MP.TOP); g.fillRect(0, MP.H - MP.BOT, MP.W, MP.BOT);
+      g.strokeStyle = '#333'; g.lineWidth = 2; g.strokeRect(1, MP.TOP, mw - 2, mh);
+      g.fillStyle = '#111'; g.textBaseline = 'alphabetic';
+      g.font = 'bold 34px ' + MPF; g.fillText(fr.title, 24, 46);
+      g.font = '22px ' + MPF; g.fillStyle = '#444'; g.fillText(fr.sub, 24, 80);
+      g.textAlign = 'right'; g.fillText(D.name + '　' + D.date, MP.W - 24, 46); if (fr.boxes) g.fillText('出発：' + D.fromName + ' → 到着：' + D.toName + '（' + fmtKm(D.total) + '）', MP.W - 24, 80);   // the whole route's page only (the detail pages keep the line for their own place) g.textAlign = 'start';
+      // scale bar and north
+      var mpp = mpMpp(fr.lat, fr.z), opts = [50, 100, 200, 250, 500, 1000, 2000, 5000, 10000, 20000, 50000], bar = opts[0];
+      opts.forEach(function (o) { if (o / mpp <= 260) bar = o; });
+      var bx = 24, by = MP.H - 18, bl = bar / mpp;
+      g.strokeStyle = '#111'; g.lineWidth = 3; g.beginPath(); g.moveTo(bx, by); g.lineTo(bx + bl, by); g.moveTo(bx, by - 10); g.lineTo(bx, by + 2); g.moveTo(bx + bl, by - 10); g.lineTo(bx + bl, by + 2); g.stroke();
+      g.font = '20px ' + MPF; g.fillStyle = '#111'; g.fillText(bar >= 1000 ? bar / 1000 + ' km' : bar + ' m', bx + bl + 12, by + 2);
+      g.fillText('↑ 北', bx + bl + 110, by + 2);
+      g.fillStyle = '#555'; g.font = '18px ' + MPF; g.textAlign = 'right';
+      g.fillText('地図：国土地理院（地理院タイル 標準地図）　交差点名：ルートの点・© OpenStreetMap contributors　作成：KMLナビ', MP.W - 24, by + 2); g.textAlign = 'start';
+      return { c: c, miss: miss, all: ts.length };
+    });
+  }
+  var MPF = '"Hiragino Sans", "Yu Gothic", "Meiryo", "Noto Sans JP", sans-serif';
+  function mpPath(g, pts) { g.beginPath(); pts.forEach(function (p, i) { if (i) g.lineTo(p[0], p[1]); else g.moveTo(p[0], p[1]); }); }
+  function mpArrows(g, pts, every) {
+    var acc = 0; g.fillStyle = '#fff';
+    for (var i = 1; i < pts.length; i++) {
+      var a = pts[i - 1], b = pts[i], L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (!L) continue;
+      acc += L;
+      if (acc < every) continue;
+      acc = 0;
+      var ux = (b[0] - a[0]) / L, uy = (b[1] - a[1]) / L, m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      if (m[1] < MP.TOP || m[1] > MP.H - MP.BOT || m[0] < 0 || m[0] > MP.W) continue;
+      g.beginPath(); g.moveTo(m[0] + ux * 7, m[1] + uy * 7); g.lineTo(m[0] - ux * 5 - uy * 5, m[1] - uy * 5 + ux * 5); g.lineTo(m[0] - ux * 5 + uy * 5, m[1] - uy * 5 - ux * 5); g.closePath(); g.fill();
+    }
+  }
+  // the points worth a look, in driving order: start, turns, named points, goal (names: the route's own points, then OpenStreetMap)
+  function mpKeys(line, cum, turns, named) {
+    var near = function (lat, lon) { var best = 1e18, bi = 0; for (var i = 0; i < line.length; i += 1) { var d = H([lat, lon], line[i]); if (d < best) { best = d; bi = i; } } return { d: best, s: cum[bi] }; };
+    var keys = [], total = cum[cum.length - 1];
+    keys.push({ lat: line[0][0], lon: line[0][1], s: 0, end: 1 });
+    (turns || []).forEach(function (t) { if (Math.abs(t.deg) >= 25) keys.push({ lat: t.lat, lon: t.lon, s: t.s != null ? t.s : near(t.lat, t.lon).s, turn: 1, deg: t.deg, name: t.name || '' }); });
+    (named || []).forEach(function (p) {
+      if (!p.name) return;
+      var nb = near(p.lat, p.lon); if (nb.d > 80 || nb.s < 30 || nb.s > total - 30) return;
+      var k = keys.filter(function (x) { return !x.end && Math.abs(x.s - nb.s) < 60; })[0];
+      if (k) { if (!k.name) k.name = String(p.name).slice(0, 24); } else keys.push({ lat: p.lat, lon: p.lon, s: nb.s, name: String(p.name).slice(0, 24) });
+    });
+    keys.push({ lat: line[line.length - 1][0], lon: line[line.length - 1][1], s: total, end: 2 });
+    keys.sort(function (a, b) { return a.s - b.s; });
+    // names of signalised junctions from OpenStreetMap, for the turns that have none
+    var ask = keys.filter(function (k) { return k.turn && !k.name; }).slice(0, 250);
+    if (!ask.length) return Promise.resolve(keys);
+    var q = '[out:json][timeout:25];(' + ask.map(function (k) { return 'node(around:45,' + k.lat.toFixed(6) + ',' + k.lon.toFixed(6) + ')[highway=traffic_signals][name];'; }).join('') + ');out;';
+    return ovp(q, 0).then(function (els) {
+      ask.forEach(function (k) {
+        var best = null, bd = 46;
+        els.forEach(function (e) { var d = H([k.lat, k.lon], [e.lat, e.lon]); if (d < bd && e.tags && e.tags.name) { bd = d; best = e.tags.name; } });
+        if (best) k.name = String(best).slice(0, 24);
+      });
+      return keys;
+    }, function () { return keys; });
+  }
+  function mpBox(line, cum, z, s0, s1) {   // the route between two distances from the start: its size in pixels at zoom z, and its lat / lon box
+    var lo = 0, hi = cum.length - 1;
+    while (lo < hi) { var m = (lo + hi) >> 1; if (cum[m] < s0) lo = m + 1; else hi = m; }
+    var a = [1e18, 1e18], b = [-1e18, -1e18], la = [90, 180], lb = [-90, -180];
+    for (var i = lo; i < line.length && cum[i] <= s1; i++) {
+      var p = mpPx(line[i][0], line[i][1], z);
+      a = [Math.min(a[0], p[0]), Math.min(a[1], p[1])]; b = [Math.max(b[0], p[0]), Math.max(b[1], p[1])];
+      la = [Math.min(la[0], line[i][0]), Math.min(la[1], line[i][1])]; lb = [Math.max(lb[0], line[i][0]), Math.max(lb[1], line[i][1])];
+    }
+    return { w: b[0] - a[0], h: b[1] - a[1], s: la[0], n: lb[0], wl: la[1], el: lb[1] };
+  }
+  // all the way: page after page along the route, with no gap (a little overlap)
+  function mpFramesAll(line, cum, keys, z) {
+    var mw = MP.W, mh = MP.H - MP.TOP - MP.BOT, total = cum[cum.length - 1], fr = [], s0 = 0, guard = 0;
+    while (s0 < total && guard++ < 400) {
+      var s1 = Math.min(total, s0 + 200);
+      while (s1 < total) { var nx = Math.min(total, s1 + 200), bb = mpBox(line, cum, z, s0, nx); if (bb.w > mw * 0.9 || bb.h > mh * 0.86) break; s1 = nx; }
+      var B = mpBox(line, cum, z, s0, s1), k0 = -1, k1 = -1;
+      keys.forEach(function (k, i) { if (k.s >= s0 && k.s <= s1) { if (k0 < 0) k0 = i; k1 = i; } });
+      fr.push({ s0: s0, s1: s1, lat: (B.s + B.n) / 2, lon: (B.wl + B.el) / 2, z: z, k0: Math.max(0, k0), k1: Math.max(0, k1) });
+      if (s1 >= total) break;
+      s0 = Math.max(s0 + 100, s1 - 150);
+    }
+    return fr;
+  }
+  function mpTurnsOf(line, cum) {
+    var total = cum[cum.length - 1], out = [];
+    var at = function (sv) { var lo = 0, hi = cum.length - 1; while (lo < hi) { var m = (lo + hi) >> 1; if (cum[m] < sv) lo = m + 1; else hi = m; } var i = Math.max(1, lo), f = (sv - cum[i - 1]) / ((cum[i] - cum[i - 1]) || 1); return [line[i - 1][0] + (line[i][0] - line[i - 1][0]) * f, line[i - 1][1] + (line[i][1] - line[i - 1][1]) * f]; };
+    var cand = [];
+    for (var i = 1; i < line.length - 1; i++) {
+      if (cum[i] < 30 || cum[i] > total - 30) continue;
+      var dg = ((brg(line[i], at(cum[i] + 30)) - brg(at(cum[i] - 30), line[i]) + 540) % 360) - 180;
+      if (Math.abs(dg) >= 25) cand.push({ lat: line[i][0], lon: line[i][1], deg: dg, s: cum[i] });
+    }
+    cand.forEach(function (c) { var last = out[out.length - 1]; if (last && c.s - last.s < 40) { if (Math.abs(c.deg) > Math.abs(last.deg)) out[out.length - 1] = c; } else out.push(c); });
+    return out;
+  }
+  // detail pages: from the start, the turns that fit on one page together (with the road between them), page after page
+  function mpFrames(line, cum, keys, z) {
+    var mw = MP.W, mh = MP.H - MP.TOP - MP.BOT, total = cum[cum.length - 1], fr = [];
+    var bbox = function (s0, s1) { return mpBox(line, cum, z, s0, s1); };
+    var unusedOld = function (s0, s1) {
+      var a = [1e18, 1e18], b = [-1e18, -1e18], la = [90, 180], lb = [-90, -180];
+      for (var i = 0; i < line.length; i++) if (cum[i] >= s0 && cum[i] <= s1) {
+        var p = mpPx(line[i][0], line[i][1], z);
+        a = [Math.min(a[0], p[0]), Math.min(a[1], p[1])]; b = [Math.max(b[0], p[0]), Math.max(b[1], p[1])];
+        la = [Math.min(la[0], line[i][0]), Math.min(la[1], line[i][1])]; lb = [Math.max(lb[0], line[i][0]), Math.max(lb[1], line[i][1])];
+      }
+      return { w: b[0] - a[0], h: b[1] - a[1], s: la[0], n: lb[0], wl: la[1], el: lb[1] };
+    };
+    var i = 0;
+    while (i < keys.length) {
+      var j = i, s0 = Math.max(0, keys[i].s - 300);
+      while (j + 1 < keys.length) { var bb = bbox(s0, Math.min(total, keys[j + 1].s + 300)); if (bb.w > mw * 0.86 || bb.h > mh * 0.82) break; j++; }
+      var s1 = Math.min(total, keys[j].s + 300), B = bbox(s0, s1);
+      if (B.n >= B.s) fr.push({ s0: s0, s1: s1, lat: (B.s + B.n) / 2, lon: (B.wl + B.el) / 2, z: z, k0: i, k1: j });
+      i = j + 1;
+    }
+    return fr;
+  }
+  function mpPdf(pages, title) {   // pages: [{ jpg: Uint8Array, w, h }] → A4 landscape PDF, one image per page
+    var wpt = 841.89, hpt = 595.28, enc = new TextEncoder(), parts = [], offs = [], len = 0;
+    var put = function (x) { var u = typeof x === 'string' ? enc.encode(x) : x; parts.push(u); len += u.length; };
+    var obj = function (n, body) { offs[n] = len; put(n + ' 0 obj\n'); body(); put('\nendobj\n'); };
+    var u16 = function (t) { var h = '<FEFF'; for (var i = 0; i < t.length; i++) h += ('000' + t.charCodeAt(i).toString(16)).slice(-4); return h.toUpperCase() + '>'; };
+    var n = pages.length, kids = [];
+    for (var i = 0; i < n; i++) kids.push((3 + i * 3) + ' 0 R');
+    put('%PDF-1.4\n'); put(new Uint8Array([37, 226, 227, 207, 211, 10]));
+    obj(1, function () { put('<< /Type /Catalog /Pages 2 0 R >>'); });
+    obj(2, function () { put('<< /Type /Pages /Kids [' + kids.join(' ') + '] /Count ' + n + ' >>'); });
+    pages.forEach(function (pg, i) {
+      var po = 3 + i * 3, io = po + 1, co = po + 2, cs = 'q ' + wpt + ' 0 0 ' + hpt + ' 0 0 cm /Im0 Do Q';
+      obj(po, function () { put('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + wpt + ' ' + hpt + '] /Resources << /XObject << /Im0 ' + io + ' 0 R >> >> /Contents ' + co + ' 0 R >>'); });
+      obj(io, function () { put('<< /Type /XObject /Subtype /Image /Width ' + pg.w + ' /Height ' + pg.h + ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ' + pg.jpg.length + ' >>\nstream\n'); put(pg.jpg); put('\nendstream'); });
+      obj(co, function () { put('<< /Length ' + cs.length + ' >>\nstream\n' + cs + '\nendstream'); });
+    });
+    var info = 3 + n * 3;
+    obj(info, function () { put('<< /Title ' + u16(title) + ' /Creator ' + u16('KMLナビ') + ' >>'); });
+    var xref = len, rows = '';
+    for (var k = 1; k <= info; k++) rows += ('000000000' + offs[k]).slice(-10) + ' 00000 n \n';
+    put('xref\n0 ' + (info + 1) + '\n0000000000 65535 f \n' + rows + 'trailer\n<< /Size ' + (info + 1) + ' /Root 1 0 R /Info ' + info + ' 0 R >>\nstartxref\n' + xref + '\n%%EOF\n');
+    return new Blob(parts, { type: 'application/pdf' });
+  }
+  function mapPdfOpen(src) {
+    if (!src) {   // the route on the map
+      var a = S.pts[0], b = S.pts[S.pts.length - 1];
+      src = { line: fullLine(), turns: (S.turns || []).filter(function (t) { return Math.abs(t.deg) >= 25; }),
+        named: S.pts.filter(function (p, i) { return i > 0 && i < S.pts.length - 1 && p.name; }), fromName: (a && a.name) || '出発地', toName: (b && b.name) || '到着地', title: routeName() };
+    }
+    S.mpSrc = src;
+    modal('<h2>地図をPDFで保存</h2><p>1枚目にルート全体、2枚目から曲がる所の詳しい地図（出発から到着まで、順番に）。交差点名と、出発地・到着地の名前を書きます。地図は国土地理院の地図です（ネットが要ります）。</p>' +
+      '<label class="note" for="mpFrom">出発地の名前</label><input id="mpFrom" type="text" maxlength="30">' +
+      '<label class="note" for="mpTo">到着地の名前</label><input id="mpTo" type="text" maxlength="30">' +
+      '<label class="note" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="mpAll" style="width:auto"> 詳細図を、途中も切れ目なく全部つなげる（枚数が増えます）</label>' +
+      '<button class="btn primary" data-act="mpGo">PDFを作る</button><p class="note" id="mpMsg"></p><button class="btn" data-act="close">閉じる</button>');
+    $('mpFrom').value = src.fromName || '出発地'; $('mpTo').value = src.toName || '到着地';
+  }
+  // straight from a file: the permit's intersections joined along the 便覧 roads (no route calculation), or a KML's own line
+  function mapFromIds(ids, from, to, names, title, fromName, toName) {
+    names = names || {};
+    ids = ids.map(function (x) { return String(x).trim(); }).filter(function (x) { return ID_RE.test(x); });
+    if (ids.length < 2) { toast('このファイルには交差点番号が入っていませんでした'); return; }
+    var tiles = {}; ids.forEach(function (id) { tiles[bnTile(+id.slice(0, 6))] = 1; });
+    $('busy').hidden = false; toast('道路情報便覧で交差点を探しています…');
+    bnLoad(Object.keys(tiles).map(Number)).then(function () {
+      $('busy').hidden = !S.busy && !S.queue.length;
+      var seq = [];
+      ids.forEach(function (id) { var nd = BN.node[idKey(id)]; if (!nd) return; var last = seq[seq.length - 1]; if (last && (last === nd || bnDist(last, nd) < 20)) return; seq.push(nd); });
+      if (seq.length < 2) { toast('ファイルの交差点が見つかりませんでした'); return; }
+      var chain = [seq[0]];
+      for (var i = 1; i < seq.length; i++) {
+        var path = bnPath(bnKey(seq[i - 1].m, seq[i - 1].n), bnKey(seq[i].m, seq[i].n));
+        (path ? path.slice(1).map(function (k) { return BN.node[k]; }) : [seq[i]]).forEach(function (nd) { if (bnDist(chain[chain.length - 1], nd) >= 20) chain.push(nd); });
+      }
+      var line = chain.map(function (nd) { return [nd.lat, nd.lon]; });
+      if (from && H(from, line[0]) > 20) line.unshift(from);
+      if (to && H(to, line[line.length - 1]) > 20) line.push(to);
+      var cum = [0]; for (var j = 1; j < line.length; j++) cum.push(cum[j - 1] + H(line[j - 1], line[j]));
+      var named = chain.map(function (nd) { return { lat: nd.lat, lon: nd.lon, name: String(names[bnId(nd)] || nd.name || '') }; }).filter(function (x) { return x.name; });
+      var nm0 = named.length && H([named[0].lat, named[0].lon], line[0]) < 30 ? named[0].name : '', nm1 = named.length && H([named[named.length - 1].lat, named[named.length - 1].lon], line[line.length - 1]) < 30 ? named[named.length - 1].name : '';
+      mapPdfOpen({ line: line, turns: mpTurnsOf(line, cum), named: named, fromName: fromName || nm0 || '出発地', toName: toName || nm1 || '到着地', title: title });
+    }, function (e) { $('busy').hidden = !S.busy && !S.queue.length; bnFail(e); });
+  }
+  function mapFromPermit(i) {
+    var r = S.tksRoutes && S.tksRoutes[i]; if (!r) return;
+    $('modal').hidden = true;
+    var codes = [], names = {};
+    r.segs.forEach(function (sg, k) { if (k === 0 || codes[codes.length - 1] !== sg.a) codes.push(sg.a); codes.push(sg.b); if (sg.an) names[sg.a] = sg.an; if (sg.bn) names[sg.b] = sg.bn; });
+    var f0 = r.fromLL && tky2jgd(r.fromLL[0], r.fromLL[1]), t0 = r.toLL && tky2jgd(r.toLL[0], r.toLL[1]);
+    mapFromIds(codes, f0 || null, t0 || null, names, (S.tksName || '').replace(/\.[^.]+$/, '') + (S.tksRoutes.length > 1 ? '（経路' + r.no + '）' : ''), short(r.from).slice(0, 30), short(r.to).slice(0, 30));
+  }
+  function mapFromKml(text, fname) {
+    var parsed; try { parsed = KN.parseKML(text); } catch (e) { toast(e.message || 'KMLを読み込めませんでした'); return; }
+    var line = [];
+    parsed.segments.forEach(function (sg) { sg.pts.forEach(function (q) { var l = line[line.length - 1]; if (!l || l[0] !== q.lat || l[1] !== q.lon) line.push([q.lat, q.lon]); }); });
+    if (line.length < 2) { toast('このKMLには線が入っていませんでした'); return; }
+    var cum = [0]; for (var j = 1; j < line.length; j++) cum.push(cum[j - 1] + H(line[j - 1], line[j]));
+    var stops = parsed.stops || [], nameAt = function (q) { var best = '', bd = 60; stops.forEach(function (st) { var d = H([st.lat, st.lon], q); if (d < bd && !/^(出発地|到着地)$/.test(st.name)) { bd = d; best = st.name; } }); return best; };
+    var turns = parsed.hints && parsed.hints.length ? parsed.hints.map(function (h) { return { lat: h.lat, lon: h.lon, deg: h.deg }; }) : mpTurnsOf(line, cum);
+    var segName = (parsed.segments[0] && parsed.segments[0].name) || '', mm = /^(.+?)\s*〜\s*(.+)$/.exec(segName);
+    mapPdfOpen({ line: line, turns: turns, named: stops, fromName: nameAt(line[0]) || (mm && mm[1]) || '出発地', toName: nameAt(line[line.length - 1]) || (mm && mm[2]) || '到着地',
+      title: parsed.name || String(fname || '').replace(/\.[^.]+$/, '') || 'ルート' });
+  }
+  function mapPdfMake(btn) {
+    var src = S.mpSrc || {}, line = src.line || fullLine(); if (line.length < 2) return;
+    var msgEl = $('mpMsg'), say = function (t) { if (msgEl) msgEl.textContent = t; };
+    var fromName = ($('mpFrom').value || '出発地').trim(), toName = ($('mpTo').value || '到着地').trim();
+    btn.disabled = true; say('交差点名を調べています…');
+    var cum = [0]; for (var i = 1; i < line.length; i++) cum.push(cum[i - 1] + H(line[i - 1], line[i]));
+    var total = cum[cum.length - 1], now = new Date();
+    mpKeys(line, cum, src.turns, src.named).then(function (keys) {
+      var allWay = $('mpAll') && $('mpAll').checked, z = allWay ? 15 : 16, make = allWay ? mpFramesAll : mpFrames, frames = make(line, cum, keys, z);
+      while (frames.length > (allWay ? 60 : 24) && z > (allWay ? 12 : 14)) { z--; frames = make(line, cum, keys, z); }
+      // the whole route on one page
+      var la = [90, 180], lb = [-90, -180]; line.forEach(function (q) { la = [Math.min(la[0], q[0]), Math.min(la[1], q[1])]; lb = [Math.max(lb[0], q[0]), Math.max(lb[1], q[1])]; });
+      var mw = MP.W, mh = MP.H - MP.TOP - MP.BOT, zo = 15;
+      while (zo > 5) { var p1 = mpPx(lb[0], la[1], zo), p2 = mpPx(la[0], lb[1], zo); if (p2[0] - p1[0] <= mw * 0.9 && p2[1] - p1[1] <= mh * 0.88) break; zo--; }
+      var D = { line: line, keys: keys, from: line[0], to: line[line.length - 1], fromName: fromName, toName: toName, name: src.title || routeName(), total: total,
+        date: now.getFullYear() + '/' + (now.getMonth() + 1) + '/' + now.getDate() };
+      var boxes = frames.map(function (f, i) {
+        var c = mpPx(f.lat, f.lon, f.z), n = Math.pow(2, f.z) * 256, toLL = function (x, y) { return [Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n))) * 180 / Math.PI, x / n * 360 - 180]; };
+        var nw = toLL(c[0] - mw / 2, c[1] - mh / 2), se = toLL(c[0] + mw / 2, c[1] + mh / 2);
+        return { no: i + 2, n: nw[0], w: nw[1], s: se[0], e: se[1] };
+      });
+      var all = [{ lat: (la[0] + lb[0]) / 2, lon: (la[1] + lb[1]) / 2, z: zo, title: '全体図', sub: '紫の枠の番号＝詳細図のページ（' + frames.length + '枚）', boxes: boxes }]
+        .concat(frames.map(function (f, i) {
+          var named = keys.slice(f.k0, f.k1 + 1).filter(function (k) { return k.name; }).map(function (k) { return k.name; });
+          return { lat: f.lat, lon: f.lon, z: f.z, title: '詳細図 ' + (i + 2) + '／' + (frames.length + 1),
+            sub: '出発から ' + fmtKm(f.s0) + ' 〜 ' + fmtKm(f.s1) + (named.length ? '　' + named.slice(0, 4).join('・') + (named.length > 4 ? ' ほか' : '') : '') };
+        }));
+      var pages = [], miss = 0, tiles = 0;
+      var step = function (k) {
+        if (k >= all.length) return Promise.resolve();
+        say('地図を作っています… ' + (k + 1) + '／' + all.length + '枚');
+        return mpPage(all[k], D).then(function (r) {
+          miss += r.miss; tiles += r.all;
+          return new Promise(function (res) { r.c.toBlob(function (bl) { bl.arrayBuffer().then(function (ab) { pages.push({ jpg: new Uint8Array(ab), w: r.c.width, h: r.c.height }); res(); }); }, 'image/jpeg', 0.85); });
+        }).then(function () { return step(k + 1); });
+      };
+      return step(0).then(function () {
+        if (tiles && miss === tiles) { say('地図を読み込めませんでした（ネットにつながっているか、会社のネットで国土地理院の地図が止められていないか確かめてください）'); btn.disabled = false; return; }
+        var ttl = src.title || routeName(), blob = mpPdf(pages, ttl + ' 地図'), name = ttl.replace(/[\\/:*?"<>|]/g, '_').slice(0, 40) + '_地図.pdf';
+        var file = null; try { file = new File([blob], name, { type: 'application/pdf' }); } catch (e) { file = null; }
+        say('できました（' + all.length + '枚' + (miss ? '・読めなかった地図の切れ端 ' + miss + '枚' : '') + '）'); btn.disabled = false;
+        if (file && navigator.canShare && navigator.canShare({ files: [file] }) && /iPhone|iPad|Android/i.test(navigator.userAgent)) {
+          navigator.share({ files: [file], title: name }).catch(function () {});
+        } else {
+          var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
+          setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+        }
+      });
+    }).catch(function (e) { say('作れませんでした（' + ((e && e.message) || e) + '）'); btn.disabled = false; });
+  }
   function openPay(why) {
     if (why === 'plus') { openPlus(); return; }
     modal('<h2>KMLナビ プロ</h2>' + (WHY[why] ? '<p class="why">' + WHY[why] + '</p>' : '') +
@@ -2956,10 +3318,12 @@ function fpDecode(s) {
     else if (act === 'tksPick') useTks(+b.getAttribute('data-i'));
     else if (act === 'convPick') { $('modal').hidden = true; if (needPro()) $('dfzFile').click(); }
     else if (act === 'b2dPick') { b2dWrite(+b.getAttribute('data-i')); }
+    else if (act === 'm2Pick') { mapFromPermit(+b.getAttribute('data-i')); }
     else if (act === 'b2dMap') { $('modal').hidden = true; useTks(+b.getAttribute('data-i')); }
     else if (act === 'convSave' || act === 'convShare') { if (S.srv && !S.pro) { openPay('kml'); return; } $('modal').hidden = true; if (act === 'convSave') download(); else share(); }
     else if (act === 'code') showCode(false);
     else if (act === 'enter') enterCode();
+    else if (act === 'mpGo') mapPdfMake(b);
     else if ((act === 'lvup' || act === 'lvdn') && S.lvq) { $('modal').hidden = true; lvSet(S.lvq.p, act === 'lvup' ? 'up' : 'dn', S.lvq.sp); S.lvq = null; }
     else if (act === 'forgot') forgotModal();
     else if (act === 'fgsend') {
@@ -3103,6 +3467,7 @@ function fpDecode(s) {
     $('modal').addEventListener('click', modalClick);
     $('acct').addEventListener('click', modalClick);
     $('goNav').addEventListener('click', goNav);
+    $('mapPdf').addEventListener('click', function () { mapPdfOpen(null); });
     // phones: touching the map puts the panel away (only the numbers stay); a tap on it brings it back; swipe the handle down/up
     var wide = window.matchMedia ? window.matchMedia('(min-width: 900px)') : { matches: false };
     function mini(on) { if (wide.matches) on = false; $('panel').classList.toggle('mini', on); if (on) $('panel').classList.remove('open'); document.body.classList.toggle('pmini', on); }
