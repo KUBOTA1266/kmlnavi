@@ -124,6 +124,7 @@ body.lmin #list{bottom:auto}
 <header>
   <b>管理画面</b><span id="upd"></span>
   <div class="hb">
+    <button id="licBtn" class="hbtn" hidden>🔑</button>
     <button id="rdBtn" class="hbtn">📻 無線</button>
     <button id="tripsBtn" class="hbtn">輸送実績</button>
     <button id="fsBtn" class="hbtn" hidden>全画面</button>
@@ -181,6 +182,16 @@ body.lmin #list{bottom:auto}
       <h3>だれをどの班に入れるか</h3>
       <div id="rdPeople"><p class="empty">読み込み中…</p></div>
       <p class="note">変えるとすぐ保存され、数秒で各端末に反映されます。ナビ側はオーナーコードを入れた端末で「📻 無線に入る」を押した人が出ます。</p>
+    </div>
+  </div>
+</div>
+<div id="licSheet" class="sheet" hidden>
+  <div class="box">
+    <div class="bh"><h2>購入コードを探す</h2><button id="licClose" class="btn">閉じる</button></div>
+    <div class="bb rd">
+      <p class="note" style="margin-top:0">お客さんが購入コード（KN1.…）をなくした時に使います。申し込みに使ったメールアドレスを入れてください（本人からの連絡か、確かめてから教えてください）。</p>
+      <div class="grow"><input id="licMail" type="email" placeholder="例：taro@example.jp" autocomplete="off" autocapitalize="off"><button id="licGo" class="btn primary">探す</button></div>
+      <div id="licOut"></div>
     </div>
   </div>
 </div>
@@ -372,6 +383,32 @@ body.lmin #list{bottom:auto}
   }
   function gate(msg) { clearInterval(timer); timer = null; $('gate').hidden = false; $('err').textContent = msg || ''; $('code').focus(); }
   function start() { load(); clearInterval(timer); timer = setInterval(load, 5000); }
+
+  /* ---------- 購入コードを探す（オーナーだけ） ---------- */
+  function licFind() {
+    var em = ($('licMail').value || '').trim(); if (!em) return;
+    $('licOut').innerHTML = '<p class="empty">探しています…</p>';
+    fetch('/api/admin/find?email=' + encodeURIComponent(em), { headers: { 'x-kn-code': code() }, cache: 'no-store' }).then(function (r) { return r.json().then(function (j) { j._s = r.status; return j; }); }).then(function (j) {
+      if (j._s !== 200) { $('licOut').innerHTML = '<p class="empty">' + (j.error === 'bad_email' ? 'メールアドレスの形が正しくありません。' : '探せませんでした（' + esc(j.message || j.error || j._s) + '）。少し待ってから、もう一度押してください。') + '</p>'; return; }
+      if (!j.found.length) { $('licOut').innerHTML = '<p class="empty">このメールアドレスの申し込みは見つかりませんでした。</p>'; return; }
+      var st = { active: '使用中', trialing: '無料期間', past_due: '支払い待ち', canceled: '解約済み', unpaid: '未払い', incomplete: '手続き中', incomplete_expired: '手続き切れ' };
+      $('licOut').innerHTML = j.found.map(function (f, i) {
+        var on = f.devices.filter(function (d) { return !d.off; }).length, off = f.devices.length - on;
+        return '<div class="rp" style="grid-template-columns:1fr"><div class="nm"><b>' + (f.plus ? 'プロ＋' : 'プロ') + '・' + esc(st[f.status] || f.status) + '</b><small>' + (function (d) { return d.getFullYear() + '/' + (d.getMonth() + 1) + '/' + d.getDate(); })(new Date(f.created)) + ' 申し込み</small></div>' +
+          '<div style="font-family:monospace;font-size:13px;word-break:break-all;background:#f1f3f5;border-radius:8px;padding:8px">' + esc(f.code) + '</div>' +
+          '<div style="font-size:13px;color:var(--sub)">登録された端末：使用中 ' + on + '台' + (off ? '・止まっている ' + off + '台' : '') + '（3台まで）</div>' +
+          '<div class="ctl" style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><button class="btn" data-lc="' + i + '">コードをコピー</button><button class="btn" data-lr="' + i + '">端末の登録を消す</button></div></div>';
+      }).join('');
+      Array.prototype.forEach.call($('licOut').querySelectorAll('[data-lc]'), function (b) { b.addEventListener('click', function () { var t = j.found[+b.getAttribute('data-lc')].code; (navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(t) : Promise.reject()).then(function () { b.textContent = 'コピーしました'; }, function () { prompt('コピーしてください', t); }); }); });
+      Array.prototype.forEach.call($('licOut').querySelectorAll('[data-lr]'), function (b) {
+        var armed = false;
+        b.addEventListener('click', function () {
+          if (!armed) { armed = true; b.textContent = 'もう一度押すと消す'; setTimeout(function () { armed = false; b.textContent = '端末の登録を消す'; }, 3000); return; }
+          fetch('/api/admin/resetdev?sub=' + encodeURIComponent(j.found[+b.getAttribute('data-lr')].sub), { method: 'POST', headers: { 'x-kn-code': code() } }).then(function (r) { b.textContent = r.ok ? '消しました（次に使った端末から数え直し）' : '消せませんでした'; });
+        });
+      });
+    }, function () { $('licOut').innerHTML = '<p class="empty">通信できませんでした。</p>'; });
+  }
 
   /* ---------- radio (無線) ---------- */
   var RD = null, rdSt = null, rdG = null, rdTick = 0, rdSaveT = null, rdBusy = 0;
@@ -687,6 +724,12 @@ body.lmin #list{bottom:auto}
   $('lTog').addEventListener('click', function () { document.body.classList.toggle('lmin'); setTimeout(function () { sizeVars(); doFollow(true); }, 50); });
   $('tripsBtn').addEventListener('click', openTrips);
   $('rdBtn').addEventListener('click', openRadio);
+  // the 🔑 is only for the owner
+  if (code()) fetch('/api/me', { headers: { 'x-kn-code': code() }, cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) { if (j && j.owner) $('licBtn').hidden = false; }, function () {});
+  $('licBtn').addEventListener('click', function () { $('licSheet').hidden = false; $('licMail').focus(); });
+  $('licClose').addEventListener('click', function () { $('licSheet').hidden = true; });
+  $('licGo').addEventListener('click', licFind);
+  $('licMail').addEventListener('keydown', function (e) { if (e.key === 'Enter') licFind(); });
   $('rdClose').addEventListener('click', function () { $('rdSheet').hidden = true; rdUI(); });
   $('rdJoin').addEventListener('click', function () { rdInit(); if (!RD) return; if (RD.on) RD.stop(); else RD.start(); });
   $('rdMic').addEventListener('click', function () { if (RD) RD.setMute(!RD.mute); });

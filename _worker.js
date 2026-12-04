@@ -12,6 +12,9 @@
 //   FIRST_CHARGE_FROM  optional, no first charge before this time (default 2027-01-01T00:00:00+09:00)
 //   FREE_DAILY         optional, HERE calls per day for free users (default 300)
 //   OWNER_CODE         optional (secret), the owner's own code: always Pro, no payment (same idea as rigvant.com)
+//   RESEND_API_KEY     optional (secret), resend.com: 「購入コードを忘れた」sends the code to the address it was bought with (free: 100 a day)
+//   CF_EMAIL_TOKEN, CF_ACCOUNT_ID  instead of RESEND_API_KEY, Cloudflare Email Service (sending to anyone needs Workers Paid)
+//   MAIL_FROM          optional, default "rigvant <info@rigvant.com>"
 // Optional KV binding KN_KV: counts free HERE calls per day.
 // Radio (無線): REALTIME_APP_ID (text) and REALTIME_APP_TOKEN (secret) from Cloudflare Realtime SFU. /api/rtc relays to the SFU, /api/radio keeps who is on and the groups (D1).
 // Optional D1 binding KN_DB: positions of the devices that use OWNER_CODE and share their location while navigating
@@ -86,6 +89,110 @@ async function subInfo(env, subId, fresh) {
   cache.set(k, { t: Date.now(), v });
   return v;
 }
+// ---------- payment that survives a Stripe hiccup, and the devices of a purchase code (D1 KN_DB) ----------
+const LIC_KEEP = 7 * 24 * 3600000, DEV_MAX = 3, DEV_IDLE = 60 * 24 * 3600000;
+let licReady = false;
+async function licDb(env) {
+  if (!env.KN_DB) return null;
+  if (!licReady) {
+    await env.KN_DB.batch([
+      env.KN_DB.prepare('CREATE TABLE IF NOT EXISTS lic (sub TEXT PRIMARY KEY, v TEXT, t INTEGER)'),
+      env.KN_DB.prepare('CREATE TABLE IF NOT EXISTS lic_dev (sub TEXT, dev TEXT, t INTEGER, off INTEGER DEFAULT 0, PRIMARY KEY (sub, dev))')
+    ]);
+    licReady = true;
+  }
+  return env.KN_DB;
+}
+// the subscription; when Stripe cannot be reached, what it was the last time it was checked (up to 7 days)
+async function subInfoSafe(env, subId, fresh) {
+  let v;
+  try { v = await subInfo(env, subId, fresh); }
+  catch (e) {
+    if (e && e.status === 404) throw e;   // no such subscription: not a hiccup
+    try {
+      const db = await licDb(env), row = db && await db.prepare('SELECT v, t FROM lic WHERE sub = ?').bind(subId).first();
+      if (row && Date.now() - row.t < LIC_KEEP) return Object.assign(JSON.parse(row.v), { stale: true });
+    } catch (e2) {}
+    const f = new Error('check_failed'); f.checkFailed = true; throw f;
+  }
+  try {
+    const db = await licDb(env);
+    if (db) {
+      const row = await db.prepare('SELECT v, t FROM lic WHERE sub = ?').bind(subId).first(), js = JSON.stringify(v);
+      if (!row || row.v !== js || Date.now() - row.t > 6 * 3600000)
+        await db.prepare('INSERT INTO lic (sub, v, t) VALUES (?, ?, ?) ON CONFLICT(sub) DO UPDATE SET v = excluded.v, t = excluded.t').bind(subId, js, Date.now()).run();
+    }
+  } catch (e) {}
+  return v;
+}
+// one purchase code works on up to 3 devices. A 4th device takes over from the one used least recently;
+// that one stops until its user presses 「この端末で使う」 (take=1), so one code cannot quietly serve a whole company
+async function devCheck(env, subId, dev, take) {
+  dev = String(dev || '');
+  if (!/^[A-Za-z0-9]{6,40}$/.test(dev)) return { ok: true };   // an old app without a device id: not counted
+  let db; try { db = await licDb(env); } catch (e) { return { ok: true }; }
+  if (!db) return { ok: true };
+  const now = Date.now();
+  try {
+    const rows = (await db.prepare('SELECT dev, t, off FROM lic_dev WHERE sub = ?').bind(subId).all()).results || [];
+    const me = rows.find((r) => r.dev === dev);
+    if (me && me.off && !take) return { ok: false, moved: true };
+    const live = rows.filter((r) => !r.off && r.dev !== dev && now - r.t < DEV_IDLE).sort((a, b) => a.t - b.t), st = [];
+    if (!me || me.off || now - me.t > 3600000)
+      st.push(db.prepare('INSERT INTO lic_dev (sub, dev, t, off) VALUES (?, ?, ?, 0) ON CONFLICT(sub, dev) DO UPDATE SET t = excluded.t, off = 0').bind(subId, dev, now));
+    const over = Math.max(0, live.length - (DEV_MAX - 1));
+    for (let i = 0; i < over; i++) st.push(db.prepare('UPDATE lic_dev SET off = 1 WHERE sub = ? AND dev = ?').bind(subId, live[i].dev));
+    if (st.length) await db.batch(st);
+    return { ok: true, kicked: over };
+  } catch (e) { return { ok: true }; }
+}
+// ---------- 「購入コードを忘れた」: the code goes only to the address it was bought with ----------
+const mailReady = (env) => !!(env.RESEND_API_KEY || (env.CF_EMAIL_TOKEN && env.CF_ACCOUNT_ID));
+async function sendMail(env, to, subject, text) {
+  const from = env.MAIL_FROM || 'rigvant <info@rigvant.com>';
+  try {
+    let r;
+    if (env.RESEND_API_KEY)
+      r = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { authorization: 'Bearer ' + env.RESEND_API_KEY, 'content-type': 'application/json' }, body: JSON.stringify({ from, to: [to], subject, text }) });
+    else if (env.CF_EMAIL_TOKEN && env.CF_ACCOUNT_ID)
+      r = await fetch('https://api.cloudflare.com/client/v4/accounts/' + encodeURIComponent(env.CF_ACCOUNT_ID) + '/email/sending/send', { method: 'POST', headers: { authorization: 'Bearer ' + env.CF_EMAIL_TOKEN, 'content-type': 'application/json' },
+        body: JSON.stringify({ from: (from.match(/<([^>]+)>/) || [, from])[1], to, subject, text }) });
+    else return false;
+    if (!r.ok) console.log('mail failed', r.status, (await r.text()).slice(0, 300));
+    return r.ok;
+  } catch (e) { console.log('mail failed', String(e)); return false; }
+}
+// the KMLナビ subscriptions bought with an e-mail address (Checkout sessions; the customers list too when the key may read it)
+async function naviSubsOfEmail(env, email) {
+  const ids = new Set(); let ok = false;
+  for (const m of [...new Set([email, email.toLowerCase()])]) {
+    try { const cs = await stripe(env, 'checkout/sessions?limit=50&customer_details%5Bemail%5D=' + encodeURIComponent(m)); ok = true;
+      for (const x of (cs.data || [])) if (x.subscription) ids.add(typeof x.subscription === 'string' ? x.subscription : x.subscription.id); } catch (e) {}
+    try { const cu = await stripe(env, 'customers?limit=10&email=' + encodeURIComponent(m)); ok = true;
+      for (const c of (cu.data || [])) { const ss = await stripe(env, 'subscriptions?status=all&limit=20&customer=' + encodeURIComponent(c.id)); for (const x of (ss.data || [])) ids.add(x.id); } } catch (e) {}
+  }
+  const subs = [];
+  for (const id of ids) {
+    try {
+      const s2 = await stripe(env, 'subscriptions/' + encodeURIComponent(id)), items = (s2.items && s2.items.data) || [], has = (p) => !!p && items.some((it) => it.price && it.price.id === p);
+      if ((s2.metadata && s2.metadata.app === 'kmlnavi') || has(env.STRIPE_PRICE_NAVI) || has(env.STRIPE_PRICE_PLUS)) subs.push({ s: s2, plus: has(env.STRIPE_PRICE_PLUS) });
+    } catch (e) {}
+  }
+  return { ok, subs };
+}
+// a counter per day (D1): 3 mails a day per address, 20 a day per connection
+async function dayCount(env, key, max) {
+  const db = await licDb(env).catch(() => null); if (!db) return true;
+  try {
+    await db.prepare('CREATE TABLE IF NOT EXISTS fg (k TEXT PRIMARY KEY, n INTEGER, t INTEGER)').run();
+    const day = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10), k = day + ':' + key;
+    const row = await db.prepare('SELECT n FROM fg WHERE k = ?').bind(k).first();
+    if (row && row.n >= max) return false;
+    await db.prepare('INSERT INTO fg (k, n, t) VALUES (?, 1, ?) ON CONFLICT(k) DO UPDATE SET n = n + 1').bind(k, Date.now()).run();
+    if (Math.random() < 0.05) await db.prepare('DELETE FROM fg WHERE t < ?').bind(Date.now() - 3 * 864e5).run();
+    return true;
+  } catch (e) { return true; }
+}
 // the owner's code (compared in constant time)
 function isOwner(env, code) {
   const o = String(env.OWNER_CODE || '').trim(), c = String(code || '').trim();   // a pasted space or line break does not matter
@@ -97,8 +204,20 @@ async function whoPaid(env, request) {
   if (isOwner(env, request.headers.get('x-kn-code'))) return { subId: 'owner', paid: true, plus: true, status: 'owner' };
   const subId = await readCode(env, request.headers.get('x-kn-code'));
   if (!subId) return null;
-  try { const v = await subInfo(env, subId); return v.paid ? { subId, ...v } : null; } catch (e) { return null; }
+  let v;
+  try { v = await subInfoSafe(env, subId); } catch (e) { return e && e.checkFailed ? { failed: true } : null; }   // failed: could not check (not "not paid")
+  if (!v.paid) return null;
+  const d = await devCheck(env, subId, request.headers.get('x-kn-dev'));
+  if (!d.ok) return { moved: true };
+  return { subId, ...v };
 }
+// for the paid features: could not check → 503, this device was taken over → 403, otherwise the payer or null
+function paidGate(who) {
+  if (who && who.failed) return json({ error: 'check_failed' }, 503);
+  if (who && who.moved) return json({ error: 'moved' }, 403);
+  return null;
+}
+function freeSide(who) { return who && (who.failed || who.moved) ? null : who; }
 async function freeQuota(env, request) {
   if (!env.KN_KV) return true;
   const ip = request.headers.get('cf-connecting-ip') || 'x', day = new Date().toISOString().slice(0, 10), key = 'q:' + day + ':' + ip;
@@ -160,10 +279,77 @@ async function api(request, env, url) {
     if (p === '/api/pos' || p === '/api/fleet' || p === '/api/ev') return fleet(request, env, url);
     if (p === '/api/rtc' || p === '/api/radio') return radio(request, env, url);
     if (p === '/api/me' && isOwner(env, request.headers.get('x-kn-code'))) return json({ paid: true, plus: true, status: 'owner', owner: true });
+    // 「購入コードを忘れた」: the same answer whether or not the address bought something
+    if (p === '/api/forgot' && request.method === 'POST') {
+      if (!mailReady(env) || !env.STRIPE_SECRET_KEY) return json({ error: 'no_mail' }, 503);
+      const b = await request.json().catch(() => ({})), email = String(b.email || '').trim().slice(0, 120);
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json({ error: 'bad_email' }, 400);
+      if (!(await dayCount(env, 'e:' + email.toLowerCase(), 3)) || !(await dayCount(env, 'i:' + (request.headers.get('cf-connecting-ip') || '-'), 20))) return json({ ok: true });
+      const { subs } = await naviSubsOfEmail(env, email), lines = [];
+      for (const x of subs) {
+        if (!OK_STATUS.includes(x.s.status)) continue;
+        const code = await makeCode(env, x.s.id);
+        lines.push((x.plus ? 'プロ＋' : 'プロ') + 'の購入コード：\n' + code + '\n\nこの端末で使う（押すだけで入ります）：\n' + url.origin + '/create.html#code=' + encodeURIComponent(code));
+      }
+      if (lines.length) await sendMail(env, email, '【rigvant】KMLナビの購入コード',
+        'KMLナビの購入コードをお知らせします。\n\n' + lines.join('\n\n') + '\n\nリンクを押せない時は、ルートを作る画面の「くわしく」→「購入コードを入れる」に、コードを貼り付けてください。1つのコードで3台まで使えます。\n\nなくさないように、このメールを残しておいてください。\nこのメールに心当たりがないときは、何もしなくて大丈夫です。\n\nrigvant\n' + url.origin + '/');
+      return json({ ok: true });
+    }
+    // owner: find the purchase codes of a customer by the e-mail address used to pay (a customer who lost the code)
+    if (p === '/api/admin/find' && isOwner(env, request.headers.get('x-kn-code'))) {
+      const raw = String(url.searchParams.get('email') || '').trim().slice(0, 120);
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw)) return json({ error: 'bad_email' }, 400);
+      // the sign-ups (Checkout) with that address — the key can already read those; the customers list is tried too, when the key may read it
+      const ids = new Set(), mails = [...new Set([raw, raw.toLowerCase()])];
+      let okAny = false, lastErr = '';
+      for (const m of mails) {
+        try {
+          const cs = await stripe(env, 'checkout/sessions?limit=50&customer_details%5Bemail%5D=' + encodeURIComponent(m)); okAny = true;
+          for (const x of (cs.data || [])) if (x.subscription) ids.add(typeof x.subscription === 'string' ? x.subscription : x.subscription.id);
+        } catch (e) { lastErr = e.message; }
+        try {
+          const cu = await stripe(env, 'customers?limit=10&email=' + encodeURIComponent(m)); okAny = true;
+          for (const c of (cu.data || [])) {
+            const ss = await stripe(env, 'subscriptions?status=all&limit=20&customer=' + encodeURIComponent(c.id));
+            for (const x of (ss.data || [])) ids.add(x.id);
+          }
+        } catch (e) { lastErr = e.message; }
+      }
+      if (!okAny) return json({ error: 'stripe', message: lastErr }, 502);
+      const out = [], db = await licDb(env).catch(() => null);
+      {
+        const subs = [];
+        for (const id of ids) { try { subs.push(await stripe(env, 'subscriptions/' + encodeURIComponent(id))); } catch (e) {} }
+        for (const s2 of subs) {
+          const items = (s2.items && s2.items.data) || [], has = (id) => !!id && items.some((it) => it.price && it.price.id === id);
+          if (!((s2.metadata && s2.metadata.app === 'kmlnavi') || has(env.STRIPE_PRICE_NAVI) || has(env.STRIPE_PRICE_PLUS))) continue;
+          let devs = [];
+          try { if (db) devs = (await db.prepare('SELECT t, off FROM lic_dev WHERE sub = ? ORDER BY t DESC').bind(s2.id).all()).results || []; } catch (e) {}
+          out.push({ code: await makeCode(env, s2.id), sub: s2.id, status: s2.status, plus: has(env.STRIPE_PRICE_PLUS), created: (s2.created || 0) * 1000,
+            devices: devs.map((d) => ({ t: d.t, off: !!d.off })) });
+        }
+      }
+      return json({ email: raw, found: out });
+    }
+    // owner: forget the devices of a purchase code (the customer changed phones and is stopped everywhere)
+    if (p === '/api/admin/resetdev' && request.method === 'POST' && isOwner(env, request.headers.get('x-kn-code'))) {
+      const sub = String(url.searchParams.get('sub') || '');
+      if (!/^sub_[A-Za-z0-9]+$/.test(sub)) return json({ error: 'bad_sub' }, 400);
+      const db = await licDb(env);
+      if (db) await db.prepare('DELETE FROM lic_dev WHERE sub = ?').bind(sub).run();
+      return json({ ok: true });
+    }
     if (p === '/api/me') {
       const subId = await readCode(env, request.headers.get('x-kn-code'));
       if (!subId) return json({ paid: false, error: 'bad_code' });
-      const v = await subInfo(env, subId, url.searchParams.get('fresh') === '1');
+      let v;
+      try { v = await subInfoSafe(env, subId, url.searchParams.get('fresh') === '1'); }
+      catch (e) { if (e && e.checkFailed) return json({ error: 'check_failed' }, 503); throw e; }
+      if (v.paid) {
+        const d = await devCheck(env, subId, request.headers.get('x-kn-dev'), url.searchParams.get('take') === '1');
+        if (!d.ok) return json({ paid: false, moved: true, error: 'moved' });
+        if (d.kicked) v = { ...v, kicked: d.kicked };
+      }
       return json({ ...v, customer: undefined, item: undefined });
     }
     // プロ → プロ＋ on the same subscription (the purchase code stays the same)
@@ -188,7 +374,9 @@ async function api(request, env, url) {
     if (p === '/api/here/route') {
       const q = url.searchParams, o = ll(q.get('origin')), d = ll(q.get('destination')), truck = q.get('mode') === 'truck';
       if (!o || !d) return json({ title: 'bad request' }, 400);
-      const who = await whoPaid(env, request);
+      const w0 = await whoPaid(env, request), g0 = truck ? paidGate(w0) : null;
+      if (g0) return g0;
+      const who = freeSide(w0);
       if (truck && !who) return json({ title: 'pro', error: 'pro_required' }, 402);
       if (!who && !(await freeQuota(env, request))) return json({ title: 'daily limit' }, 429);
       // alts = extra candidate lines: up to 2 for プロ (the app keeps the easiest), up to 4 (5 lines) for プロ＋ 「候補を5本探す」
@@ -208,6 +396,10 @@ async function api(request, env, url) {
       if (feats.length) h += '&avoid[features]=' + feats.join(',');
       // 便覧 points the line must pass: "lat,lon" or "lat,lon,course" (the direction of the permit road there)
       const crs = (v) => { const n = parseInt(v, 10); return Number.isFinite(n) ? ';course=' + (((n % 360) + 360) % 360) : ''; };
+      // 上の道（高速・バイパス）か下道か、の点：その道の名前（on = origin, dn = destination）
+      const nh = (v) => { const s2 = String(v || '').replace(/[;&!#?=,]/g, ' ').trim().slice(0, 60); return s2 ? ';nameHint=' + encodeURIComponent(s2) : ''; };
+      if (q.get('on')) h = h.replace('&destination=', nh(q.get('on')) + '&destination=');
+      if (q.get('dn')) h = h.replace(/&destination=[^&]*/, (m) => m + nh(q.get('dn')));
       const via = String(q.get('via') || '').split(';').map((s) => { const p = s.split(','); const v = ll(p[0] + ',' + p[1]); return v ? v + (p.length > 2 ? crs(p[2]) : '') : null; }).filter(Boolean).slice(0, 60);
       via.forEach((v) => { h += '&via=' + v + (q.get('stop') === '1' ? '' : '!passThrough=true'); });   // stop=1: a section per via point, so each stretch can be checked
       if (truck && na && !via.length) h += '&alternatives=' + na;
@@ -218,8 +410,9 @@ async function api(request, env, url) {
     if (p.startsWith('/api/bn/')) {
       const t = p.slice(8);
       if (!/^\d{4}$/.test(t)) return json({ error: 'bad_tile' }, 400);
-      const who = await whoPaid(env, request);
-      if (!who) return json({ error: 'pro_required' }, 402);
+      const w0 = await whoPaid(env, request), g0 = paidGate(w0);
+      if (g0) return g0;
+      if (!w0) return json({ error: 'pro_required' }, 402);
       if (!env.BINRAN_KEY) return json({ error: 'not_ready' }, 503);
       const buf = await bnTile(env, origin, +t);
       if (!buf) return new Response(null, { status: 204 });   // no roads there (sea)
@@ -232,7 +425,7 @@ async function api(request, env, url) {
     if (p === '/api/here/discover') {
       const q = url.searchParams, at = ll(q.get('at')), text = String(q.get('q') || '').slice(0, 80);
       if (!at || !text) return json({ title: 'bad request' }, 400);
-      if (!(await whoPaid(env, request)) && !(await freeQuota(env, request))) return json({ title: 'daily limit' }, 429);
+      if (!freeSide(await whoPaid(env, request)) && !(await freeQuota(env, request))) return json({ title: 'daily limit' }, 429);
       const r = await fetch('https://discover.search.hereapi.com/v1/discover?at=' + at + '&q=' + encodeURIComponent(text) + '&lang=ja&limit=12&in=countryCode:JPN&apiKey=' + encodeURIComponent(env.HERE_API_KEY));
       return new Response(r.body, { status: r.status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
     }

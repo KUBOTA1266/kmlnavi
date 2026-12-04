@@ -111,6 +111,8 @@ body.pmini #toast{bottom:calc(96px + var(--safe-b))}
 .kmark{display:flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:50%;background:var(--warn);border:3px solid #fff;color:#fff;font-weight:800;font-size:12px;box-shadow:0 2px 6px rgba(0,0,0,.35)}
 .lf-ico{background:none;border:none}
 .pop{min-width:200px}
+.rmv span{display:block;width:44px;height:44px;border-radius:50%;border:3px solid #e8730c;background:rgba(232,115,12,.2);box-sizing:border-box;position:relative}.rmv span:after{content:"";position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:#e8730c}
+.pop .lvb{font-size:12px;color:#5a6670}
 .pop h3{margin:0 0 6px;font-size:15px}
 .pop input{width:100%;min-height:40px;border:1.5px solid var(--line);border-radius:8px;padding:0 10px;font-size:15px;margin:4px 0 8px}
 .pop .pbtns{display:flex;flex-wrap:wrap;gap:6px}
@@ -727,17 +729,26 @@ function fpDecode(s) {
     S.lpAt = Date.now();
     try { if (navigator.vibrate) navigator.vibrate(20); } catch (e) {}
     addPoint(ll.lat, ll.lng, '');
+    lvAsk(S.pts[S.pts.length - 1], true);
   }
 
   /* ---------- history ---------- */
-  function snap() { return JSON.stringify({ pts: S.pts, legs: S.legs.map(function (l) { return { mode: l.mode, ll: l.ll, state: l.state === 'ok' ? 'ok' : 'wait', key: l.key }; }) }); }
+  function refMoved() { return S.refN ? S.refN.map(function (n, k) { return n.o ? [k, n.lat, n.lon] : null; }).filter(Boolean) : null; }
+  function refRestore(list) {
+    if (!S.refN) return;
+    S.refN.forEach(function (n) { if (n.o) { n.lat = n.o[0]; n.lon = n.o[1]; } });
+    (list || []).forEach(function (m) { var n = S.refN[m[0]]; if (n) { n.lat = m[1]; n.lon = m[2]; } });
+    S.refN.forEach(function (n) { if (n.o && n.o[0] === n.lat && n.o[1] === n.lon) delete n.o; });
+    S.ref = S.refN.map(function (n) { return [n.lat, n.lon]; });
+  }
+  function snap() { return JSON.stringify({ rm: refMoved(), pts: S.pts, legs: S.legs.map(function (l) { return { mode: l.mode, ll: l.ll, state: l.state === 'ok' ? 'ok' : 'wait', key: l.key }; }) }); }
   function keepHist() {   // in this tab only; when the store is full the oldest steps go first
     for (;;) { try { sessionStorage.setItem('kn-hist', JSON.stringify(S.hist)); return; } catch (e) { if (S.hist.length <= 1) { try { sessionStorage.removeItem('kn-hist'); } catch (e2) {} return; } S.hist.shift(); } }
   }
   function pushHist() { S.hist.push(snap()); if (S.hist.length > 40) S.hist.shift(); keepHist(); }
   function undo() {
     if (!S.hist.length) { toast('これ以上は戻せません'); return; }
-    var h = JSON.parse(S.hist.pop()); keepHist(); S.pts = h.pts; S.legs = h.legs;
+    var h = JSON.parse(S.hist.pop()); keepHist(); S.pts = h.pts; S.legs = h.legs; if (h.rm !== undefined) refRestore(h.rm);
     syncLegs(); rebuild(); save();
   }
 
@@ -748,7 +759,7 @@ function fpDecode(s) {
     for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
     return '|v' + via.length + 'h' + (h >>> 0).toString(36);
   }
-  function legKey(a, b, mode, via) { return [a.lat.toFixed(6), a.lon.toFixed(6), b.lat.toFixed(6), b.lon.toFixed(6), mode === 'line' ? 'line' : 'road|' + profile() + (mode === 'local' ? '|local' : '') + viaSig(via)].join(','); }
+  function legKey(a, b, mode, via) { return [a.lat.toFixed(6), a.lon.toFixed(6), b.lat.toFixed(6), b.lon.toFixed(6), mode === 'line' ? 'line' : 'road|' + profile() + (mode === 'local' ? '|local' : '') + viaSig(via) + (a.lv ? '|a' + a.lv : '') + (b.lv ? '|b' + b.lv : '')].join(','); }
   // what a point is called: 出 / 着 / its number among the points that were there from the start /
   // e1, e2 … for points added later (after a route was read from a file, or put in between two points). e numbers never change
   function ptLab(i) {
@@ -768,7 +779,7 @@ function fpDecode(s) {
     if (at == null || at >= S.pts.length) S.pts.push(p); else S.pts.splice(at, 0, p);
     syncLegs(); rebuild(); save();
   }
-  function movePoint(i, lat, lon) { pushHist(); S.pts[i].lat = lat; S.pts[i].lon = lon; syncLegs(); requeueFrom(i - 1); rebuild(); save(); }
+  function movePoint(i, lat, lon) { pushHist(); var mp = S.pts[i]; mp.lat = lat; mp.lon = lon; if (mp.lv) { delete mp.lv; delete mp.lb; delete mp.l1; delete mp.nh; delete mp.oh; } syncLegs(); requeueFrom(i - 1); rebuild(); save(); lvAsk(mp, true); }
   // a permit route: when a point changes, the lines before it stay; from the line just before it to the goal, draw again one by one, in order
   // (each line starts the way the previous one came in, so nothing after the change is left bent)
   function requeueFrom(i) {
@@ -887,7 +898,9 @@ function fpDecode(s) {
   // ask the route server for lines between two points.
   // resolves { rs: [{ ll, man, narrow, warn, len, sec }], note }, rejects { why, status }
   // nAlt = how many extra candidate lines to ask for (HERE: up to 6; the free OSRM server gives a few at most)
-  function fetchRoutes(c, prof, local, nAlt, via, c0, c1, stops) {
+  function fetchRoutes(c, prof, local, nAlt, via, c0, c1, stops, ex) {
+    ex = ex || {};
+    var nhs = function (v) { v = String(v || '').replace(/[;&!#?=,]/g, ' ').trim().slice(0, 60); return v ? ';nameHint=' + encodeURIComponent(v) : ''; };
     via = via && via.length ? via : null; if (via) nAlt = 0;
     var hasC = c0 != null || c1 != null || (via && via.some(function (q) { return q[2] != null; }));
     var crs = function (v) { return v != null ? ';course=' + ((Math.round(v) % 360 + 360) % 360) : ''; };
@@ -899,6 +912,7 @@ function fpDecode(s) {
       var ou = OSRM + c[1] + ',' + c[0] + ';' + (via ? via.map(function (q) { return q[1].toFixed(6) + ',' + q[0].toFixed(6); }).join(';') + ';' : '') + c[3] + ',' + c[2] + '?overview=full&geometries=geojson&steps=true' + (nAlt ? '&alternatives=' + Math.min(3, nAlt) : ''), note = '';
       // bearings: the snapped road must run in the permit's direction (never the other side of a divided road, never a crossing road)
       var brs = hasC ? '&bearings=' + [c0].concat(via ? via.map(function (q) { return q[2]; }) : []).concat([c1]).map(function (v, k) { return v == null ? '' : ((Math.round(v) % 360 + 360) % 360) + ',' + (k === 0 ? 90 : 60); }).join(';') : '';
+      if (ex.h0 || ex.h1) ou += '&hints=' + [ex.h0 || ''].concat(via ? via.map(function () { return ''; }) : []).concat([ex.h1 || '']).map(encodeURIComponent).join(';');
       if (brs) { var ou0 = ou; ou = ou + brs + '&continue_straight=false'; }
       return fetch(ou + (local ? '&exclude=motorway' : ''), opt).then(function (r) {
         if (!r.ok && brs) { ou = ou0; return fetch(ou + (local ? '&exclude=motorway' : ''), opt); }   // no road in that direction there: without the directions
@@ -928,9 +942,9 @@ function fpDecode(s) {
     }
     var truck = /truck/.test(prof), d = rdims();
     var srv = prof.indexOf('srv-') === 0;
-    var base = srv ? 'api/here/route?origin=' + c[0] + ',' + c[1] + '&destination=' + c[2] + ',' + c[3] + (c0 != null ? '&oc=' + Math.round(c0) : '') + (c1 != null ? '&dc=' + Math.round(c1) : '') + (stops ? '&stop=1' : '') + (via ? '&via=' + via.map(function (q) { return (+q[0]).toFixed(6) + ',' + (+q[1]).toFixed(6) + (q[2] != null ? ',' + Math.round(q[2]) : ''); }).join(';') : '') + (local ? '&hw=0' : '') + '&mode=' + (truck ? 'truck&alts=' + (nAlt || 0) + '&veh=' + S.veh + '&L=' + d.L + '&W=' + d.W + '&H=' + d.H + '&T=' + d.T : 'car')
-      : 'https://router.hereapi.com/v8/routes?origin=' + c[0] + ',' + c[1] + crs(c0) + '&destination=' + c[2] + ',' + c[3] + crs(c1) + '&return=polyline,actions,summary&apiKey=' + encodeURIComponent(hereKey()) + (truck && nAlt ? '&alternatives=' + nAlt : '') + (via ? via.map(function (q) { return '&via=' + (+q[0]).toFixed(6) + ',' + (+q[1]).toFixed(6) + crs(q[2]) + (stops ? '' : '!passThrough=true'); }).join('') : '');
-    if (srv) opt.headers = { 'x-kn-code': licCode() };
+    var base = srv ? 'api/here/route?origin=' + c[0] + ',' + c[1] + '&destination=' + c[2] + ',' + c[3] + (c0 != null ? '&oc=' + Math.round(c0) : '') + (c1 != null ? '&dc=' + Math.round(c1) : '') + (ex.n0 ? '&on=' + encodeURIComponent(ex.n0) : '') + (ex.n1 ? '&dn=' + encodeURIComponent(ex.n1) : '') + (stops ? '&stop=1' : '') + (via ? '&via=' + via.map(function (q) { return (+q[0]).toFixed(6) + ',' + (+q[1]).toFixed(6) + (q[2] != null ? ',' + Math.round(q[2]) : ''); }).join(';') : '') + (local ? '&hw=0' : '') + '&mode=' + (truck ? 'truck&alts=' + (nAlt || 0) + '&veh=' + S.veh + '&L=' + d.L + '&W=' + d.W + '&H=' + d.H + '&T=' + d.T : 'car')
+      : 'https://router.hereapi.com/v8/routes?origin=' + c[0] + ',' + c[1] + crs(c0) + nhs(ex.n0) + '&destination=' + c[2] + ',' + c[3] + crs(c1) + nhs(ex.n1) + '&return=polyline,actions,summary&apiKey=' + encodeURIComponent(hereKey()) + (truck && nAlt ? '&alternatives=' + nAlt : '') + (via ? via.map(function (q) { return '&via=' + (+q[0]).toFixed(6) + ',' + (+q[1]).toFixed(6) + crs(q[2]) + (stops ? '' : '!passThrough=true'); }).join('') : '');
+    if (srv) opt.headers = KH();
     if (!srv) base += truck ? '&transportMode=truck&vehicle[type]=' + (S.veh === 'trailer' ? 'tractor' : 'straightTruck') + (S.veh === 'trailer' ? '&vehicle[trailerCount]=1' : '') +
       (d.T > 0 ? '&vehicle[grossWeight]=' + Math.round(d.T * 1000) : '') + (d.H > 0 ? '&vehicle[height]=' + Math.round(d.H * 100) : '') + (d.W > 0 ? '&vehicle[width]=' + Math.round(d.W * 100) : '') + (d.L > 0 ? '&vehicle[length]=' + Math.round(d.L * 100) : '')
       : '&transportMode=car';
@@ -941,6 +955,8 @@ function fpDecode(s) {
     return get(base + extra).then(function (x) { return (!x.ok && x.status === 400) ? get(srv ? base + '&avoid=0' : base + (local ? '&avoid[features]=controlledAccessHighway,tollRoad' : '')) : x; }).then(function (x) {
       var j = x.j || {};
       if (!x.ok) {
+        if (x.status === 403 && j.error === 'moved') fail('この端末では、購入コードが止まっています（別の端末で使われ始めたため）', 403, 'moved');
+        if (x.status === 503 && j.error === 'check_failed') fail('支払いの確認が一時的にできません。少し待ってから、もう一度ためしてください', 503, 'check_failed');
         if (x.status === 402) fail(j.error === 'plus_required' ? '候補探しはプロ＋の機能です' : 'トラック・トレーラーのルートはプロ版の機能です', 402, j.error);
         if (srv && x.status === 429) fail('無料で使える1日の回数を超えました。明日また使うか、プロ版にしてください', 429);
         fail(x.status === 401 || x.status === 403 ? 'HEREのAPIキーが正しくないか、使えない状態です（' + x.status + '）'
@@ -968,9 +984,12 @@ function fpDecode(s) {
       if (leg.pv) prof = prof.indexOf('srv-') === 0 ? 'srv-car' : prof === 'osrm' ? 'osrm' : 'here2-car';
       var pl = li > 0 ? S.legs[li - 1] : null;
       // leave a pin the way the permit road leaves it; a point added by hand (e) continues the way the previous line came in
-      if (A && A.cOut != null && !A.e) c0 = A.cOut; else if (pl && pl.state === 'ok' && pl.mode !== 'line') c0 = endBrg(pl.ll);
+      if (A && A.cOut != null && !A.e) c0 = A.cOut; else if (A && A.lv && A.lb != null) c0 = lvCrs(A, lvT(li, 0)); else if (pl && pl.state === 'ok' && pl.mode !== 'line') c0 = endBrg(pl.ll);
       if (B && B.cIn != null && !B.e) c1 = B.cIn;
     }
+    if (c0 == null && A && A.lv && A.lb != null) c0 = lvCrs(A, lvT(li, 0));
+    if (c1 == null && B && B.lv && B.lb != null) c1 = lvCrs(B, lvT(li, 1));
+    var ex = { n0: A && A.lv ? A.nh || '' : '', n1: B && B.lv ? B.nh || '' : '', h0: A && A.lv ? A.oh || '' : '', h1: B && B.lv ? B.oh || '' : '' };
     leg.c0u = c0;
     var done = function (ll, why, warn, man, narrow, info) {
       S.busy = 0;
@@ -982,24 +1001,30 @@ function fpDecode(s) {
       if (ll && S.ref) {
         var ix = -1; S.legs.forEach(function (l, k) { if (l.key === key) ix = k; });
         var nx = ix >= 0 ? S.legs[ix + 1] : null, P = S.pts[ix + 1];
-        if (nx && nx.state === 'ok' && nx.mode !== 'line' && P && (P.e || P.cOut == null) && nx.c0u != null && angDiff(endBrg(ll), nx.c0u) > 45) { nx.state = 'wait'; S.queue.unshift(nx.key); }
+        if (nx && nx.state === 'ok' && nx.mode !== 'line' && P && !P.lv && (P.e || P.cOut == null) && nx.c0u != null && angDiff(endBrg(ll), nx.c0u) > 45) { nx.state = 'wait'; S.queue.unshift(nx.key); }
       }
       rebuild(); save();
       setTimeout(runQueue, 350);   // be gentle with the servers
     };
     var big = /truck/.test(prof) || (prof === 'osrm' && S.veh !== 'car');
     if (leg.pv) big = false;
-    fetchRoutes(c, prof, local, big ? 2 : 0, leg.via, c0, c1, !!leg.pv).then(function (v) {
+    fetchRoutes(c, prof, local, big ? 2 : 0, leg.via, c0, c1, !!leg.pv, ex).then(function (v) {
       var pk = pickRoute(v.rs), b = v.rs[pk.i];
       if (S.ref && (leg.pv || (A && A.e) || (B && B.e))) { var cl = cleanPermitLeg(b, leg, A, B); leg.fixed = cl.fixed; leg.cutN = cl.cuts; b = cl; }
       done(b.ll, '', b.warn || v.note, b.man, b.narrow, pk.info);
     }, function (e) {
       e = e || {};
+      if (e.status === 403 && e.code === 'moved') { done(null, e.why); S.pro = S.plus = false; acctUI(); movedModal(); return; }
       if (e.status === 402) { done(null, e.why); S.pro = S.plus = false; acctUI(); openPay('truck'); return; }
       done(null, e.why);
     });
   }
   function angDiff(a, b) { return Math.abs(((a - b + 540) % 360) - 180); }
+  // which way the route runs at the start (end 0) or the end (end 1) of line li: from the point before to the point after
+  function lvT(li, end) {
+    var P = S.pts, a = end ? P[li] : P[li - 1] || P[li], b = end ? P[li + 2] || P[li + 1] : P[li + 1];
+    return a && b && (a.lat !== b.lat || a.lon !== b.lon) ? brg([a.lat, a.lon], [b.lat, b.lon]) : null;
+  }
   /* ---------- a permit route: keep the line on the permit ---------- */
   function refCum() {
     if (!S.ref) return null;
@@ -1344,6 +1369,7 @@ function fpDecode(s) {
     }, function (e) {
       e = e || {};
       $('busy').hidden = !S.busy && !S.queue.length;
+      if (e.status === 403 && e.code === 'moved') { S.pro = S.plus = false; acctUI(); movedModal(); }
       if (e.status === 402) { if (e.code === 'plus_required') { S.plus = false; acctUI(); openPay('plus'); } else { S.pro = S.plus = false; acctUI(); openPay('truck'); } }
       $('candBox').innerHTML = '<p class="cnote warn">' + esc(e.why || '候補を出せませんでした。点を少し動かしてもう一度押してください') + '</p><button class="chip" data-cx="1">閉じる</button>';
     });
@@ -1475,10 +1501,11 @@ function fpDecode(s) {
         t = Math.max(0, Math.min(1, t)); var ex = a[0] + t * dx - p[0], ey = a[1] + t * dy - p[1], d = Math.sqrt(ex * ex + ey * ey);
         if (d < best) best = d;
       }
-      if (best >= 60) out.push({ lat: n.lat, lon: n.lon, id: n.id, name: n.name, d: best > 1e17 ? 999 : best });
+      if (best >= 60) out.push({ k: k, lat: n.lat, lon: n.lon, id: n.id, name: n.name, d: best > 1e17 ? 999 : best });
     });
     return out;
   }
+  function refBtns(n) { return '<div class="pbtns"><button data-ract="move">位置を少し直す</button>' + (n.o ? '<button data-ract="back">もとの位置に戻す</button>' : '') + '</div>'; }
   // the permit line from a bin / tks / dfz, shown as it is (orange dotted) so the pins can be matched to it by hand
   function drawRef() {
     if (!S.map) return;
@@ -1486,14 +1513,14 @@ function fpDecode(s) {
     if (!S.ref || S.ref.length < 2) return;
     var g = L.layerGroup();
     L.polyline(S.ref, { color: '#e8730c', weight: 7, opacity: 0.45, dashArray: '2 10', lineCap: 'round', interactive: false }).addTo(g);
-    (S.refN || []).forEach(function (n) {
-      L.circleMarker([n.lat, n.lon], { radius: 4, color: '#e8730c', weight: 2, fillColor: '#fff', fillOpacity: 1, bubblingMouseEvents: false })
-        .bindPopup('<div class="pop"><h3>許可の経路の交差点</h3><p>交差点番号 ' + esc(n.id) + (n.name ? '<br>' + esc(n.name) : '') + '</p></div>', { maxWidth: 240 }).addTo(g);
+    (S.refN || []).forEach(function (n, k) {
+      L.circleMarker([n.lat, n.lon], { radius: 5, color: '#e8730c', weight: 2, fillColor: n.o ? '#ffd8b0' : '#fff', fillOpacity: 1, bubblingMouseEvents: false })
+        .bindPopup('<div class="pop" data-rk="' + k + '"><h3>許可の経路の交差点</h3><p>交差点番号 ' + esc(n.id) + (n.name ? '<br>' + esc(n.name) : '') + (n.o ? '<br>（位置を直しています）' : '') + '</p>' + refBtns(n) + '</div>', { maxWidth: 240 }).addTo(g);
     });
     var off = permitOff();
     off.forEach(function (n) {
       L.circleMarker([n.lat, n.lon], { radius: 9, color: '#c4161c', weight: 3, fillColor: '#fff', fillOpacity: 0.6, bubblingMouseEvents: false })
-        .bindPopup('<div class="pop"><h3>線が許可の経路から離れています</h3><p>交差点番号 ' + esc(n.id) + (n.name ? '<br>' + esc(n.name) : '') + '<br>線から約' + Math.round(n.d) + 'm。近くの点をドラッグするか、線を長押しして点を足して合わせてください。</p></div>', { maxWidth: 260 }).addTo(g);
+        .bindPopup('<div class="pop" data-rk="' + n.k + '"><h3>線が許可の経路から離れています</h3><p>交差点番号 ' + esc(n.id) + (n.name ? '<br>' + esc(n.name) : '') + '<br>線から約' + Math.round(n.d) + 'm。近くの点をドラッグするか、線を長押しして点を足して合わせてください。交差点の位置が道からずれている時は「位置を少し直す」。</p>' + refBtns(S.refN[n.k] || {}) + '</div>', { maxWidth: 260 }).addTo(g);
     });
     S.L.ref = g.addTo(S.map);
     if (S.L.ref.bringToBack) S.L.ref.eachLayer(function (l) { if (l.bringToBack) l.bringToBack(); });
@@ -1519,6 +1546,152 @@ function fpDecode(s) {
     S.pts.splice(i + 1, 0, np);
     syncLegs(); requeueFrom(i); rebuild(); save();
     toast('点 e' + S.pts[i + 1].e + ' を足しました。ドラッグで動かせます');
+    lvAsk(S.pts[i + 1], true);
+  }
+
+  /* ---------- 上の道（高速・バイパス）か下道か ---------- */
+  // a map is seen from above: where an expressway or a bypass runs over, under or beside an ordinary road, a point could be on either.
+  // the roads near the point come from OpenStreetMap; the point is put on the chosen road, and the route server gets that road's direction and name
+  var LV_HW = /^(motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link|unclassified|residential|service|living_street)$/;
+  function projSeg(p, a, b) {
+    var kx = 111320 * Math.cos(p[0] * Math.PI / 180), ky = 110540;
+    var ax = (a[1] - p[1]) * kx, ay = (a[0] - p[0]) * ky, dx = (b[1] - a[1]) * kx, dy = (b[0] - a[0]) * ky, L2 = dx * dx + dy * dy;
+    var t = L2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / L2)) : 0, x = ax + t * dx, y = ay + t * dy;
+    return { d: Math.sqrt(x * x + y * y), p: [p[0] + y / ky, p[1] + x / kx] };
+  }
+  function lvName(t) { if (t.name) return t.name; if (t.ref) return /^(trunk|primary)/.test(t.highway) && /^\d+$/.test(t.ref) ? '国道' + t.ref + '号' : t.ref; return ''; }
+  function lvRoads(lat, lon) {
+    var q = '[out:json][timeout:10];way(around:40,' + lat.toFixed(6) + ',' + lon.toFixed(6) + ')[highway~"^(motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link|unclassified|residential|service|living_street)$"];out tags geom;';
+    return ovp(q, 0).then(function (els) {
+      var out = [];
+      els.forEach(function (w) {
+        var t = w.tags || {}, g = w.geometry || [], hw = t.highway || '';
+        if (g.length < 2 || !LV_HW.test(hw)) return;
+        var best = null;
+        for (var k = 1; k < g.length; k++) {
+          var a = [g[k - 1].lat, g[k - 1].lon], b = [g[k].lat, g[k].lon], pr = projSeg([lat, lon], a, b);
+          if (!best || pr.d < best.d) best = { d: pr.d, p: pr.p, b: brg(a, b) };
+        }
+        if (!best || best.d > 40) return;
+        var lay = parseInt(t.layer, 10) || 0, br = !!t.bridge && t.bridge !== 'no', tn = !!t.tunnel && t.tunnel !== 'no';
+        var bypass = /バイパス|bypass/i.test((t.name || '') + ' ' + (t.alt_name || '') + ' ' + (t.official_name || ''));
+        var strict = /^motorway/.test(hw) || t.motorroad === 'yes' || ((br || tn || lay !== 0) && /^(trunk|primary)/.test(hw));
+        out.push({ main: strict || (bypass && /^(trunk|primary)/.test(hw)), strict: strict, d: best.d, p: best.p, b: best.b,
+          one: t.oneway === 'yes' || t.oneway === '1' || t.oneway === '-1' || (/^motorway/.test(hw) && t.oneway !== 'no'), rev: t.oneway === '-1', name: lvName(t) });
+      });
+      return out;
+    });
+  }
+  // both kinds near the point? an expressway / raised or sunken road: always. a bypass at ground level: only with a road beside it running the same way
+  function lvSplit(rs) {
+    var byD = function (a, b) { return a.d - b.d; };
+    var up = rs.filter(function (r) { return r.main; }).sort(byD), dn = rs.filter(function (r) { return !r.main; }).sort(byD);
+    if (!up.length || !dn.length) return null;
+    var par = function (u) { return dn.some(function (d) { var a = angDiff(u.b, d.b); return a < 25 || a > 155; }); };
+    var ups = up.filter(function (u) { return u.strict || par(u); });
+    return ups.length ? { up: ups[0], dn: dn[0] } : null;
+  }
+  function lvAsk(p, quiet) {
+    if (!p || p.lv) return;
+    var q0 = p.lat, q1 = p.lon;
+    lvRoads(q0, q1).then(function (rs) {
+      var sp = lvSplit(rs);
+      if (S.pts.indexOf(p) < 0 || H([p.lat, p.lon], [q0, q1]) > 30) return;
+      if (!sp) { if (!quiet) toast('この点の近くに、上下や並んで走る高速・バイパスは見つかりませんでした'); return; }
+      S.lvq = { p: p, sp: sp };
+      modal('<h2>この点は、どちらの道？</h2><p>地図は上から見た絵なので、高速・バイパスと下道が重なって見えます。通る方を押してください。</p>' +
+        '<button class="btn primary" data-act="lvup">高速・バイパス' + (sp.up.name ? '（' + esc(sp.up.name) + '）' : '') + '</button>' +
+        '<button class="btn primary" data-act="lvdn">下道' + (sp.dn.name ? '（' + esc(sp.dn.name) + '）' : '') + '</button>' +
+        '<button class="btn" data-act="close">このまま（決めない）</button>');
+    }, function () { if (!quiet) toast('道の情報を読めませんでした（電波を確認してください）'); });
+  }
+  // the free route server (OSRM): its own "hint" for the place on the chosen road (picked by the road's name)
+  function osrmHint(lat, lon, want, avoid) {
+    if (!want && !avoid) return Promise.resolve('');
+    var ctl = typeof AbortController === 'function' ? new AbortController() : null, to = setTimeout(function () { if (ctl) ctl.abort(); }, 6000);
+    return fetch(OSRM.replace('/route/', '/nearest/') + lon.toFixed(6) + ',' + lat.toFixed(6) + '?number=8', { signal: ctl ? ctl.signal : undefined })
+      .then(function (r) { return r.json(); }).then(function (j) {
+        clearTimeout(to);
+        var ws = (j && j.waypoints) || [], w = null;
+        ws.forEach(function (x) { if (!w && want && x.name === want) w = x; });
+        ws.forEach(function (x) { if (!w && !want && avoid && x.name && x.name !== avoid) w = x; });
+        return w && w.hint ? w.hint : '';
+      }, function () { clearTimeout(to); return ''; });
+  }
+  function lvSet(p, lv, sp) {
+    if (S.pts.indexOf(p) < 0) return;
+    var r = lv === 'up' ? sp.up : sp.dn, o = lv === 'up' ? sp.dn : sp.up;
+    (profile() === 'osrm' ? osrmHint(r.p[0], r.p[1], r.name, o.name) : Promise.resolve('')).then(function (hint) {
+      var i = S.pts.indexOf(p); if (i < 0) return;
+      pushHist();
+      p.lv = lv; p.lat = +r.p[0].toFixed(7); p.lon = +r.p[1].toFixed(7);
+      p.lb = Math.round(((r.rev ? r.b + 180 : r.b) % 360 + 360) % 360); p.l1 = r.one ? 1 : 0; p.nh = r.name || ''; p.oh = hint || '';
+      syncLegs(); requeueFrom(i - 1); rebuild(); save();
+      toast(lv === 'up' ? '高速・バイパスの上の点にしました' : '下道の点にしました');
+    });
+  }
+  function lvClear(p) { var i = S.pts.indexOf(p); if (i < 0 || !p.lv) return; pushHist(); delete p.lv; delete p.lb; delete p.l1; delete p.nh; delete p.oh; syncLegs(); requeueFrom(i - 1); rebuild(); save(); }
+  // the direction on the chosen road: a one-way road (an expressway's side) its own way, a two-way road the way the route goes there
+  function lvCrs(P, t) { var b = P.lb; if (P.l1 || t == null) return b; return angDiff(b, t) <= 90 ? b : (b + 180) % 360; }
+
+  /* ---------- 許可の点を少し動かす ---------- */
+  // a 便覧 intersection that lies a little off the road on the map: the owner drags it onto the road (150 m at most).
+  // the hidden pass points made from it move with it, and the lines are drawn again from that stretch on, one by one
+  function refMoveStart(k) {
+    var n = S.refN && S.refN[k]; if (!n || !S.map) return;
+    if (S.L.rmv) { S.map.removeLayer(S.L.rmv); S.L.rmv = null; }
+    var o = n.o || [n.lat, n.lon];
+    var mk = L.marker([n.lat, n.lon], { draggable: true, autoPan: true, zIndexOffset: 1000, icon: L.divIcon({ className: 'rmv', html: '<span></span>', iconSize: [44, 44], iconAnchor: [22, 22] }) }).addTo(S.map);
+    S.L.rmv = mk;
+    toast('オレンジの丸をドラッグして、道の上に合わせてください（もとの位置から150mまで）');
+    mk.on('click', function () { S.map.removeLayer(mk); S.L.rmv = null; });
+    mk.on('dragend', function () {
+      var ll = mk.getLatLng(), d = H(o, [ll.lat, ll.lng]);
+      S.map.removeLayer(mk); S.L.rmv = null;
+      if (d > 150) { toast('許可の交差点は、もとの位置から150mまでしか動かせません'); return; }
+      refMove(k, ll.lat, ll.lng);
+    });
+  }
+  function refMove(k, lat, lon) {
+    var N = S.refN; if (!S.ref || !N || !N[k]) return;
+    pushHist();
+    var R0 = S.ref, rc0 = refCum().slice(), last = N.length - 1;
+    if (!N[k].o) N[k].o = [N[k].lat, N[k].lon];
+    var old = [N[k].lat, N[k].lon];
+    N[k].lat = +(+lat).toFixed(7); N[k].lon = +(+lon).toFixed(7);
+    if (H(N[k].o, [N[k].lat, N[k].lon]) < 0.5) delete N[k].o;
+    S.ref = N.map(function (n) { return [n.lat, n.lon]; });
+    var R = S.ref, rc1 = refCum();
+    // along-the-permit distances move with the change
+    function shift(at) {
+      if (at == null) return at;
+      if (k > 0 && at <= rc0[k - 1]) return at;
+      if (k < last && at >= rc0[k + 1]) return Math.round(at + rc1[k + 1] - rc0[k + 1]);
+      return Math.round(at + rc1[k] - rc0[k]);
+    }
+    function brgOut(j) { var m = j + 1; while (m < last && rc1[m] - rc1[j] < 25) m++; return m <= last && m > j ? Math.round(brg(R[j], R[m])) : null; }
+    function brgIn(j) { var m = j - 1; while (m > 0 && rc1[j] - rc1[m] < 25) m--; return m >= 0 && m < j ? Math.round(brg(R[m], R[j])) : null; }
+    var first = -1;
+    S.pts.forEach(function (p, i) {
+      if (p.at != null && first < 0 && p.at >= rc0[k] - 1) first = i;
+      if (p.bn && p.bn === N[k].id && H([p.lat, p.lon], old) < 1) { p.lat = N[k].lat; p.lon = N[k].lon; p.cOut = brgOut(k); p.cIn = brgIn(k); }
+      else if (p.at != null && k > 0 && Math.abs(p.at - rc0[k - 1]) < 1) { p.cOut = brgOut(k - 1); }
+      else if (p.at != null && k < last && Math.abs(p.at - rc0[k + 1]) < 1) { p.cIn = brgIn(k + 1); }
+      if (p.at != null) p.at = shift(p.at);
+      if (p.via) p.via = p.via.map(function (v) {
+        for (var j = Math.max(0, k - 1); j <= Math.min(k, last - 1); j++) {
+          if (v[3] != null && Math.abs(v[3] - (rc0[j] + 30)) < 6) {   // a pass point 30 m past intersection j: made again from the moved line
+            var segL = H(R[j], R[j + 1]) || 1, f = Math.min(0.9, 30 / segL);
+            return [+(R[j][0] + (R[j + 1][0] - R[j][0]) * f).toFixed(6), +(R[j][1] + (R[j + 1][1] - R[j][1]) * f).toFixed(6), Math.round(brg(R[j], R[j + 1])), Math.round(rc1[j] + 30)];
+          }
+        }
+        return [v[0], v[1], v[2], shift(v[3])];
+      });
+    });
+    if (first < 0) first = S.pts.length - 1;
+    S.offMsg = null;
+    syncLegs(); requeueFrom(first - 1); rebuild(); save();
+    toast(N[k].o ? '許可の交差点を動かしました。その区間から先を引き直しています' : '許可の交差点を、もとの位置に戻しました');
   }
 
   /* ---------- popups ---------- */
@@ -1530,12 +1703,24 @@ function fpDecode(s) {
       '<input class="pname" type="text" maxlength="30" placeholder="名前（例：〇〇倉庫）。付けると案内で読み上げます" value="' + esc(p.name) + '">';
     if (i > 0) h += '<p>ここまでの線</p><div class="pbtns" style="margin-bottom:8px"><button data-act="road" class="' + (p.mode !== 'line' && p.mode !== 'local' ? 'on' : '') + '">道なり</button><button data-act="local" class="' + (p.mode === 'local' ? 'on' : '') + '">下道</button><button data-act="line" class="' + (p.mode === 'line' ? 'on' : '') + '">直線</button></div>';
     if (n > 1) h += '<p>道順</p><div class="pbtns" style="margin-bottom:8px">' + (i > 0 ? '<button data-act="up">▲ 前と入れ替え</button>' : '') + (i < n - 1 ? '<button data-act="dn">▼ 後ろと入れ替え</button>' : '') + '</div>';
+    h += '<p>この点の道' + (p.lv ? '：<b>' + (p.lv === 'up' ? '高速・バイパス' : '下道') + '</b>' + (p.nh ? ' <span class="lvb">' + esc(p.nh) + '</span>' : '') : '') + '</p><div class="pbtns" style="margin-bottom:8px">' +
+      (p.lv ? '<button data-act="lvoff">決めない</button>' : '<button data-act="lvask">高速・バイパスか下道かを選ぶ</button>') + '</div>';
     h += '<div class="pbtns"><button data-act="del" class="del">この点を消す</button></div></div>';
     return h;
   }
   function wirePopup(pp) {
     var el = pp.getElement ? pp.getElement() : null; if (!el) return;
     var box = el.querySelector('.pop');
+    if (box && box.getAttribute('data-rk') != null) {
+      var rk = +box.getAttribute('data-rk');
+      Array.prototype.forEach.call(box.querySelectorAll('button[data-ract]'), function (b) {
+        b.addEventListener('click', function () {
+          S.map.closePopup();
+          var n = S.refN && S.refN[rk]; if (!n) return;
+          if (b.getAttribute('data-ract') === 'move') refMoveStart(rk); else if (n.o) refMove(rk, n.o[0], n.o[1]);
+        });
+      });
+    }
     if (box && box.getAttribute('data-i') != null) {
       var i = +box.getAttribute('data-i');
       var inp = box.querySelector('.pname');
@@ -1547,6 +1732,8 @@ function fpDecode(s) {
           if (inp && inp.value.trim() !== S.pts[i].name) S.pts[i].name = inp.value.trim().slice(0, 30);
           S.map.closePopup();
           if (act === 'del') delPoint(i);
+          else if (act === 'lvask') lvAsk(S.pts[i], false);
+          else if (act === 'lvoff') lvClear(S.pts[i]);
           else if (act === 'up') swapPts(i, i - 1);
           else if (act === 'dn') swapPts(i, i + 1);
           else { pushHist(); S.pts[i].mode = act; syncLegs(); rebuild(); save(); }
@@ -1998,9 +2185,11 @@ function fpDecode(s) {
   function bnLoad(tiles) {
     return Promise.all(tiles.map(function (t) {
       if (BN.tiles[t]) return BN.tiles[t];
-      return (BN.tiles[t] = fetch('api/bn/' + t, { headers: { 'x-kn-code': licCode() } }).then(function (r) {
+      return (BN.tiles[t] = fetch('api/bn/' + t, { headers: KH() }).then(function (r) {
         if (r.status === 204) return 0;
         if (r.status === 402) { var e = new Error('pro'); e.pro = 1; throw e; }
+        if (r.status === 403) { var e3 = new Error('moved'); e3.moved = 1; throw e3; }
+        if (r.status === 503) return r.json().catch(function () { return {}; }).then(function (j) { var e4 = new Error('http 503'); e4.check = j.error === 'check_failed'; throw e4; });
         if (!r.ok) throw new Error('http ' + r.status);
         if (typeof DecompressionStream !== 'function') throw new Error('old');
         return new Response(r.body.pipeThrough(new DecompressionStream('deflate'))).arrayBuffer().then(function (b) { bnParse(b); return 1; });
@@ -2049,6 +2238,8 @@ function fpDecode(s) {
   }
   function bnFail(e) {
     if (e && e.pro) { S.pro = S.plus = false; acctUI(); openPay('dfz'); return; }
+    if (e && e.moved) { S.pro = S.plus = false; acctUI(); movedModal(); return; }
+    if (e && e.check) { toast('支払いの確認が一時的にできません。少し待ってから、もう一度ためしてください'); return; }
     toast(e && e.message === 'old' ? 'このブラウザは古いので読めません。iPhoneを最新にしてください' : '道路情報便覧のデータを読めませんでした（電波を確認してください）');
   }
   // ファイルを読み込む: dfz (numbers only) / 許可証 .bin・申請 .tks (numbers, names, start and goal) -> pins joined along the 便覧 roads
@@ -2418,7 +2609,7 @@ function fpDecode(s) {
   function hereSearch(q, c) {
     var url = S.srv ? 'api/here/discover?at=' + c.lat.toFixed(5) + ',' + c.lng.toFixed(5) + '&q=' + encodeURIComponent(q)
       : 'https://discover.search.hereapi.com/v1/discover?at=' + c.lat.toFixed(5) + ',' + c.lng.toFixed(5) + '&q=' + encodeURIComponent(q) + '&lang=ja&limit=12&in=countryCode:JPN&apiKey=' + encodeURIComponent(hereKey());
-    return fetch(url, S.srv ? { headers: { 'x-kn-code': licCode() } } : undefined).then(function (r) {
+    return fetch(url, S.srv ? { headers: KH() } : undefined).then(function (r) {
       if (r.ok) return r.json();
       return r.json().catch(function () { return {}; }).then(function (j) { var e = new Error('here'); e.why = hereWhy(r.status, j); throw e; });
     }, function () { var e = new Error('here'); e.why = 'HEREに接続できませんでした（電波を確認してください）'; throw e; }).then(function (j) {
@@ -2480,6 +2671,19 @@ function fpDecode(s) {
   /* ---------- KMLナビ プロ (payment through our server) ---------- */
   var CODE = 'kmlnavi.code';
   function licCode() { try { return localStorage.getItem(CODE) || ''; } catch (e) { return ''; } }
+  // this device's number (the same one the navi uses): one purchase code works on up to 3 devices
+  function devId() {
+    try { var v = localStorage.getItem('kmlnavi.dev'); if (!v) { v = 'd' + Math.random().toString(36).slice(2, 12) + Date.now().toString(36); localStorage.setItem('kmlnavi.dev', v); } return v; }
+    catch (e) { return ''; }
+  }
+  function KH() { return { 'x-kn-code': licCode(), 'x-kn-dev': devId() }; }
+  // the last confirmed "paid" (7 days): a Stripe or network hiccup never turns a paying user into "not paid"
+  function proCache(v) { try { if (v) { v.t = Date.now(); localStorage.setItem('kmlnavi.procache', JSON.stringify(v)); } else localStorage.removeItem('kmlnavi.procache'); } catch (e) {} }
+  function proCached() { try { var v = JSON.parse(localStorage.getItem('kmlnavi.procache') || 'null'); return v && Date.now() - v.t < 7 * 864e5 ? v : null; } catch (e) { return null; } }
+  function movedModal() {
+    modal('<h2>この端末では止まっています</h2><p>この購入コードは、別の端末で使われ始めたため、この端末では止まりました。1つのコードで使えるのは<b>3台まで</b>です。</p>' +
+      '<button class="btn primary" data-act="take">この端末で使う</button><p class="note">押すと、いちばん長く使っていない端末が止まります。</p><button class="btn" data-act="close">閉じる</button>');
+  }
   function jget(u, o) { return fetch(u, Object.assign({ cache: 'no-store' }, o || {})).then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { j._status = r.status; j._ok = r.ok; return j; }); }); }
   function initServer() {
     if (!/^https?:$/.test(location.protocol)) return Promise.resolve();
@@ -2487,7 +2691,12 @@ function fpDecode(s) {
       if (!S.srv) return;
       var m = /[?&]paid=(cs_[A-Za-z0-9_]+)/.exec(location.search);
       if (m) return claim(m[1]);
-      if (licCode()) return checkMe(false);
+      var mc = /(?:^#|&)code=(KN1\.[A-Za-z0-9_\-.%]+)/.exec(location.hash);
+      if (mc) {
+        try { localStorage.setItem(CODE, decodeURIComponent(mc[1])); history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
+        return checkMe(true, true).then(function (j) { if (j.paid) toast('購入コードを入れました。プロ版が使えます'); else if (j.error === 'bad_code') toast('このリンクの購入コードは使えません'); });
+      }
+      if (licCode()) { var pc = proCached(); if (pc) { S.pro = !!pc.pro; S.plus = !!pc.plus; acctUI(); } return checkMe(false); }
     });
   }
   function claim(id) {
@@ -2497,10 +2706,12 @@ function fpDecode(s) {
       else toast('申し込みの確認ができませんでした。少し待ってから開き直してください');
     }, function () { toast('申し込みの確認ができませんでした（電波を確認してください）'); });
   }
-  function checkMe(fresh) {
-    return jget('api/me' + (fresh ? '?fresh=1' : ''), { headers: { 'x-kn-code': licCode() } }).then(function (j) {
-      if (j.error === 'bad_code') { try { localStorage.removeItem(CODE); } catch (e) {} }
-      S.pro = !!j.paid; S.plus = !!(j.paid && (j.plus || j.owner)); S.sub = j; acctUI(); return j;
+  function checkMe(fresh, take) {
+    return jget('api/me' + (fresh || take ? '?fresh=1' : '') + (take ? '&take=1' : ''), { headers: KH() }).then(function (j) {
+      if (j.error === 'bad_code') { try { localStorage.removeItem(CODE); } catch (e) {} proCache(null); S.pro = S.plus = false; S.sub = j; acctUI(); return j; }
+      if (j.error === 'moved') { S.pro = S.plus = false; S.moved = true; acctUI(); movedModal(); return j; }
+      if (!j._ok || j.error) return j;   // could not check (Stripe or the network): keep what we knew — never "not paid" because of that
+      S.moved = false; S.pro = !!j.paid; S.plus = !!(j.paid && (j.plus || j.owner)); S.sub = j; proCache(S.pro ? { pro: 1, plus: S.plus ? 1 : 0 } : null); acctUI(); return j;
     }, function () { return {}; });
   }
   function md(t) { var d = new Date(t); return (d.getMonth() + 1) + '月' + d.getDate() + '日'; }
@@ -2545,13 +2756,18 @@ function fpDecode(s) {
   function showCode(first) {
     var c = licCode();
     modal('<h2>' + (first ? 'プロ版になりました' : '購入コード') + '</h2>' +
-      '<p>' + (first ? 'ありがとうございます。' : '') + 'ほかのスマホでプロ版を使うときは、このコードを入れてください。メモアプリなどに控えておくと安心です。</p>' +
-      '<p class="code" id="codeTxt">' + esc(c) + '</p><button class="btn primary" data-act="copy">コードをコピー</button><button class="btn" data-act="enter">別のコードを入れる</button><button class="btn" data-act="close">閉じる</button>');
+      '<p>' + (first ? 'ありがとうございます。' : '') + 'ほかのスマホでプロ版を使うときは、このコードを入れてください。<b>必ず控えてください</b>（iPhoneでホーム画面に追加した時も、入れ直しが必要です）。1つのコードで3台まで使えます。</p>' +
+      '<p class="code" id="codeTxt">' + esc(c) + '</p><button class="btn primary" data-act="copy">コードをコピー</button><button class="btn" data-act="mail">メールで自分に送る</button><button class="btn" data-act="enter">別のコードを入れる</button><button class="btn" data-act="close">閉じる</button>');
   }
   function enterCode() {
     modal('<h2>購入コードを入れる</h2><p>申し込んだスマホの「購入コード」（KN1. で始まる文字）を貼り付けてください。</p>' +
       '<input id="codeIn" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="KN1.…">' +
-      '<button class="btn primary" data-act="codeok">確認する</button><button class="btn" data-act="close">閉じる</button>');
+      '<button class="btn primary" data-act="codeok">確認する</button><button class="btn" data-act="forgot">購入コードを忘れた</button><button class="btn" data-act="close">閉じる</button>');
+  }
+  function forgotModal() {
+    modal('<h2>購入コードを忘れた</h2><p>申し込みに使ったメールアドレスを入れてください。そのアドレスに、購入コードをお送りします。</p>' +
+      '<input id="fgMail" type="email" autocomplete="email" autocapitalize="off" spellcheck="false" placeholder="taro@example.jp">' +
+      '<button class="btn primary" data-act="fgsend">購入コードを送る</button><p class="note" id="fgMsg"></p><button class="btn" data-act="close">閉じる</button>');
   }
   function modalClick(e) {
     var b = e.target.closest ? e.target.closest('[data-act]') : null; if (!b) return;
@@ -2567,6 +2783,27 @@ function fpDecode(s) {
     else if (act === 'convSave' || act === 'convShare') { if (S.srv && !S.pro) { openPay('kml'); return; } $('modal').hidden = true; if (act === 'convSave') download(); else share(); }
     else if (act === 'code') showCode(false);
     else if (act === 'enter') enterCode();
+    else if ((act === 'lvup' || act === 'lvdn') && S.lvq) { $('modal').hidden = true; lvSet(S.lvq.p, act === 'lvup' ? 'up' : 'dn', S.lvq.sp); S.lvq = null; }
+    else if (act === 'forgot') forgotModal();
+    else if (act === 'fgsend') {
+      var em = ($('fgMail').value || '').trim(), out = $('fgMsg');
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) { out.textContent = 'メールアドレスの形が正しくありません。'; return; }
+      b.disabled = true; out.textContent = '送っています…';
+      fetch('api/forgot', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: em }), cache: 'no-store' }).then(function (r) { return r.json().catch(function () { return {}; }); }).then(function (j) {
+        b.disabled = false;
+        out.innerHTML = j.ok ? '<b>' + esc(em) + '</b> あてに、購入コードをお送りしました（このアドレスでの申し込みがある場合）。メールのリンクを押すと、この端末にコードが入ります。届かないときは迷惑メールのフォルダも見てください。'
+          : j.error === 'no_mail' ? '今はメールで送れません。申し込みのメールアドレスを書いて、info@rigvant.com までご連絡ください。'
+          : '送れませんでした。少し待ってから、もう一度ためしてください。';
+      }, function () { b.disabled = false; out.textContent = '送れませんでした（電波を確認してください）'; });
+    }
+    else if (act === 'mail') location.href = 'mailto:?subject=' + encodeURIComponent('KMLナビ 購入コード') + '&body=' + encodeURIComponent('KMLナビの購入コード（なくさないように保存してください）\n' + licCode() + '\n\nhttps://navi.rigvant.com/create.html');
+    else if (act === 'take') {
+      b.disabled = true;
+      checkMe(true, true).then(function (j) {
+        if (j.paid) { $('modal').hidden = true; toast('この端末で使えるようになりました'); }
+        else { b.disabled = false; toast(j.error === 'check_failed' ? '確認できませんでした。少し待ってから、もう一度押してください' : '使えるようにできませんでした（電波を確認してください）'); }
+      });
+    }
     else if (act === 'copy') {
       var t = licCode();
       (navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(t) : Promise.reject()).then(function () { toast('コピーしました'); }, function () { toast('コードを長押ししてコピーしてください'); });
@@ -2585,12 +2822,12 @@ function fpDecode(s) {
       });
     } else if (act === 'upgrade') {
       b.disabled = true; b.textContent = '切り替えています…';
-      jget('api/upgrade', { method: 'POST', headers: { 'x-kn-code': licCode() } }).then(function (j) {
+      jget('api/upgrade', { method: 'POST', headers: KH() }).then(function (j) {
         if (j.plus) { S.pro = S.plus = true; S.sub = j; acctUI(); $('modal').hidden = true; toast('プロ＋になりました'); }
         else { b.disabled = false; b.textContent = 'プロ＋に切り替える'; toast('切り替えられませんでした。少し待ってからもう一度押してください'); }
       }, function () { b.disabled = false; b.textContent = 'プロ＋に切り替える'; toast('切り替えられませんでした（電波を確認してください）'); });
     } else if (act === 'portal') {
-      jget('api/portal', { method: 'POST', headers: { 'x-kn-code': licCode() } }).then(function (j) { if (j.url) location.href = j.url; else toast('契約の画面を開けませんでした'); }, function () { toast('契約の画面を開けませんでした'); });
+      jget('api/portal', { method: 'POST', headers: KH() }).then(function (j) { if (j.url) location.href = j.url; else toast('契約の画面を開けませんでした'); }, function () { toast('契約の画面を開けませんでした'); });
     }
   }
 
@@ -2715,7 +2952,7 @@ function fpDecode(s) {
     window.addEventListener('hashchange', convInit);
     if (!load()) { rebuild(); if (S.map && navigator.geolocation) navigator.geolocation.getCurrentPosition(function (p) { if (!S.pts.length) S.map.setView([p.coords.latitude, p.coords.longitude], 15); }, function () {}, { timeout: 8000 }); }
   });
-  window.__RM = { S: S, addPoint: addPoint, movePts: movePts, ptLab: ptLab, kmlText: kmlText, undo: undo, delPoint: delPoint, movePoint: movePoint, insertOnLeg: insertOnLeg, fullLine: fullLine, analyse: analyse };
+  window.__RM = { S: S, addPoint: addPoint, movePts: movePts, ptLab: ptLab, kmlText: kmlText, undo: undo, delPoint: delPoint, movePoint: movePoint, insertOnLeg: insertOnLeg, fullLine: fullLine, analyse: analyse, refMove: refMove, refMoveStart: refMoveStart, lvAsk: lvAsk, lvSet: lvSet, lvSplit: lvSplit, permitOff: permitOff, dropPin: dropPin };
 })();
 
 </script>
