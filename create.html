@@ -242,7 +242,7 @@ body.pmini #toast{bottom:calc(96px + var(--safe-b))}
     <input type="file" id="dfzFile" hidden>
     <p class="note">地図を長押しすると点を置けます。「binを開く」「tksを開く」で、許可証・申請データの交差点番号からルートを作れます。点はドラッグで動かせます。線を長押しすると、そこに点を足せます。道順は「道順」の ≡ をドラッグして入れ替えられます。あとから足した点は e1、e2 … と表示されます。点をタップすると、名前の変更・削除・線の引き方の切り替えができます。<br>オレンジの丸は、車の種類から見て旋回軌跡を確認したほうがよい曲がり角です（目安）。<br>HEREのキーがないときの道なりの線は、試作用の公開サーバー（OSRM・OpenStreetMap）で、普通車向けの道順です。HEREのトラックのルートも、日本の規制データがすべて入っているとは限りません。どちらの場合も、特殊車両の許可ルートと必ず照らし合わせてください。</p>
     <p class="note">作った線をもとにした運転で起きた事故・損害について、rigvant は責任を負いかねます（利用規約 第6条）。</p>
-    <p class="note" style="text-align:right">KMLナビ v1.1.2</p>
+    <p class="note" style="text-align:right">KMLナビ v1.2.0</p>
   </div>
 </section>
 <div id="toast" role="status" aria-live="polite"></div>
@@ -2174,7 +2174,7 @@ function fpDecode(s) {
 
   /* ---------- dfz（特車申請の経路ファイル）: 道路情報便覧の交差点番号 ⇄ ルート ---------- */
   // data: /api/bn/<tile> (プロ＋), one tile = 2x2 first meshes: nodes (mesh, 収録, number, x, y m from the mesh SW corner), links, names
-  var BN = { tiles: {}, node: {}, adj: {} };
+  var BN = { tiles: {}, node: {}, adj: {}, mg: {} };
   function bnKey(m, n) { return m + ':' + n; }
   function bnTile(m) { var p = Math.floor(m / 10000), u = Math.floor(m / 100) % 100; return (p - p % 2) * 100 + (u - u % 2); }
   // 2nd mesh code + position in the mesh -> lat, lon. The 便覧 divides every 2nd mesh into 11514 (east) x 9239 (north) steps
@@ -2211,6 +2211,14 @@ function fpDecode(s) {
     }
     var u8 = new Uint8Array(buf), td = typeof TextDecoder === 'function' ? new TextDecoder() : null;
     for (i = 0; i < nn; i++) { var L = u8[o]; if (L && td) list[i].name = td.decode(u8.subarray(o + 1, o + 1 + L)); o += 1 + L; }
+    if (o + 10 <= u8.length && u8[o] === 77 && u8[o + 1] === 71 && u8[o + 2] === 49) {   // 'MG1': the road manager of each link
+      var nr = dv.getUint32(o + 4, true), ns = dv.getUint16(o + 8, true), st = []; o += 10;
+      for (i = 0; i < ns; i++) { var Ls = u8[o]; st.push(td ? td.decode(u8.subarray(o + 1, o + 1 + Ls)) : ''); o += 1 + Ls; }
+      for (i = 0; i < nr; i++, o += 17) {
+        var ka = bnKey(dv.getUint32(o, true), dv.getUint16(o + 4, true)), kb = bnKey(dv.getUint32(o + 6, true), dv.getUint16(o + 10, true));
+        BN.mg[ka + '|' + kb] = BN.mg[kb + '|' + ka] = { k: u8[o + 12], m: st[dv.getUint16(o + 13, true)], r: st[dv.getUint16(o + 15, true)] };
+      }
+    }
   }
   function bnTilesFor(s, w, n, e) {   // every tile touching the box
     var out = {};
@@ -2717,7 +2725,7 @@ function fpDecode(s) {
     S.conv = m[1];
     try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
     var T = CONV[S.conv];
-    modal('<h2>' + T[0] + ' <small style="font-weight:400;font-size:12px;color:#888">v1.1.2</small></h2><p>' + T[1] + ' のファイルを選んでください。' + (S.conv === 'b2d' ? '許可証の交差点番号を通る順に使い、間に入る交差点は道路情報便覧の道のつながりで足して dfz にします（地図の線は使わないので、ずれは入りません）。' : S.conv === 'map' ? '選ぶだけで、1枚目に全体図、2枚目から曲がる所の詳細図のPDFを作ります（線は引きません。許可証・dfzは交差点を便覧の道でつないだ線、KMLはその線です）。' : '交差点番号の場所に点を置いて、道なりに線を引きます。KMLの保存は、地図で確かめてからです。') + '</p>' +
+    modal('<h2>' + T[0] + ' <small style="font-weight:400;font-size:12px;color:#888">v1.2.0</small></h2><p>' + T[1] + ' のファイルを選んでください。' + (S.conv === 'b2d' ? '許可証の交差点番号を通る順に使い、間に入る交差点は道路情報便覧の道のつながりで足して dfz にします（地図の線は使わないので、ずれは入りません）。' : S.conv === 'map' ? '選ぶだけで、1枚目に全体図、2枚目から曲がる所の詳細図のPDFを作ります（線は引きません。許可証・dfzは交差点を便覧の道でつないだ線、KMLはその線です）。' : '交差点番号の場所に点を置いて、道なりに線を引きます。KMLの保存は、地図で確かめてからです。') + '</p>' +
       '<button class="btn primary" data-act="convPick">ファイルを選ぶ</button><button class="btn" data-act="close">やめて、地図でルートを作る</button>');
   }
   function whenReady(cb) {   // after the road lines are calculated (at most 30 s)
@@ -2985,11 +2993,12 @@ function fpDecode(s) {
       g.lineJoin = 'round'; g.lineCap = 'round';
       g.strokeStyle = 'rgba(255,255,255,.9)'; g.lineWidth = fr.z >= 14 ? 12 : 8; mpPath(g, pts); g.stroke();
       g.strokeStyle = 'rgba(21,94,214,.88)'; g.lineWidth = fr.z >= 14 ? 7 : 4.5; mpPath(g, pts); g.stroke();
+      if (D.mg) D.mg.forEach(function (r) { if (!r.k) return; g.strokeStyle = MGC[r.k]; mpPath(g, mpSub(D.line, D.cum, r.s0, r.s1).map(P)); g.stroke(); });
       if (fr.z >= 13) mpArrows(g, pts, 170);
       // points: turns (numbered), named points, start, goal; labels kept apart
       var boxes = [];
       var said = [];
-      var label = function (xy, text, col, force) {
+      var label = function (xy, text, col, force, fill) {
         if (!text) return;
         if (said.some(function (q) { return q.t === text && Math.hypot(q.x - xy[0], q.y - xy[1]) < 140; })) return;
         said.push({ t: text, x: xy[0], y: xy[1] });
@@ -3001,8 +3010,8 @@ function fpDecode(s) {
           if (!force && boxes.some(function (b) { return r[0] < b[0] + b[2] && b[0] < r[0] + r[2] && r[1] < b[1] + b[3] && b[1] < r[1] + r[3]; })) continue;
           boxes.push(r);
           g.strokeStyle = col; g.lineWidth = 1.5; g.beginPath(); g.moveTo(xy[0], xy[1]); g.lineTo(r[0] + (tries[i][0] < 0 ? tw : 0), r[1] + th / 2); g.stroke();
-          g.fillStyle = 'rgba(255,255,255,.95)'; g.fillRect(r[0], r[1], tw, th); g.strokeRect(r[0], r[1], tw, th);
-          g.fillStyle = '#111'; g.textBaseline = 'middle'; g.fillText(text, r[0] + 7, r[1] + th / 2 + 1);
+          g.fillStyle = fill ? col : 'rgba(255,255,255,.95)'; g.fillRect(r[0], r[1], tw, th); g.strokeRect(r[0], r[1], tw, th);
+          g.fillStyle = fill ? '#fff' : '#111'; g.textBaseline = 'middle'; g.fillText(text, r[0] + 7, r[1] + th / 2 + 1);
           return;
         }
       };
@@ -3017,6 +3026,23 @@ function fpDecode(s) {
         g.beginPath(); g.arc(xy[0], xy[1], fr.z >= 14 ? 9 : 6, 0, Math.PI * 2); g.fill(); g.stroke();
         if (fr.z >= 14 || k.name) label(xy, (k.name || '') + (fr.z >= 14 && k.turn ? (k.name ? '（' : '') + (k.deg > 0 ? '右折' : '左折') + (k.name ? '）' : '') : ''), k.turn ? '#ff7b00' : '#6a1b9a', false);
       });
+      if (D.mg) {   // the manager's name on each run that is long enough on this page (where it is in the page)
+        var inner = function (xy) { return xy[0] > 40 && xy[0] < mw - 40 && xy[1] > MP.TOP + 40 && xy[1] < MP.TOP + mh - 40; }, cnt = 0;
+        D.mg.forEach(function (r) {
+          if (!r.k || cnt > 14) return;
+          var vis = [], st = Math.max(20, (r.s1 - r.s0) / 40);
+          for (var sv = r.s0; sv <= r.s1; sv += st) { var xy = P(mpAt(D.line, D.cum, sv)); if (inner(xy)) vis.push(xy); }
+          if (vis.length < 2 || Math.hypot(vis[0][0] - vis[vis.length - 1][0], vis[0][1] - vis[vis.length - 1][1]) < (fr.boxes ? 120 : 80)) return;
+          label(vis[vis.length >> 1], r.m + (r.r ? '（' + r.r + '）' : ''), MGC[r.k], false, true); cnt++;
+        });
+        if (fr.boxes) {   // the colours
+          var ks = [1, 2, 3, 4, 5].filter(function (k) { return D.mg.some(function (r) { return r.k === k; }); });
+          g.font = 'bold 20px ' + MPF; var bw = 40 + Math.max.apply(null, ks.map(function (k) { return g.measureText(MGN[k]).width; })) + 70, bh = 36 + ks.length * 30, bx = 16, by = MP.TOP + mh - bh - 16;
+          g.fillStyle = 'rgba(255,255,255,.95)'; g.fillRect(bx, by, bw, bh); g.strokeStyle = '#333'; g.lineWidth = 1.5; g.strokeRect(bx, by, bw, bh);
+          g.fillStyle = '#111'; g.textBaseline = 'middle'; g.fillText('線の色＝道路管理者', bx + 12, by + 20);
+          ks.forEach(function (k, i) { var yy = by + 50 + i * 30; g.fillStyle = MGC[k]; g.fillRect(bx + 12, yy - 6, 46, 12); g.fillStyle = '#111'; g.fillText(MGN[k], bx + 68, yy); });
+        }
+      }
       ends.forEach(function (e) {
         var xy = P(e[0]); if (!inMap(xy)) return;
         g.fillStyle = e[1]; g.strokeStyle = '#fff'; g.lineWidth = 3; g.beginPath(); g.arc(xy[0], xy[1], 16, 0, Math.PI * 2); g.fill(); g.stroke();
@@ -3041,6 +3067,81 @@ function fpDecode(s) {
       g.fillText('地図：国土地理院（地理院タイル 標準地図）　交差点名：ルートの点・© OpenStreetMap contributors　作成：KMLナビ', MP.W - 24, by + 2); g.textAlign = 'start';
       return { c: c, miss: miss, all: ts.length };
     });
+  }
+  var MGC = { 0: 'rgba(21,94,214,.88)', 1: '#d32f2f', 2: '#2e7d32', 3: '#00838f', 4: '#8d6e63', 5: '#283593' }, MGN = { 1: '国（直轄）', 2: '都道府県', 3: '政令市', 4: '市町村', 5: '高速道路会社・公社', 0: '管理者不明' };
+  function mpAt(line, cum, sv) { var lo = 0, hi = cum.length - 1; while (lo < hi) { var m = (lo + hi) >> 1; if (cum[m] < sv) lo = m + 1; else hi = m; } var i = Math.max(1, lo), f = Math.min(1, Math.max(0, (sv - cum[i - 1]) / ((cum[i] - cum[i - 1]) || 1))); return [line[i - 1][0] + (line[i][0] - line[i - 1][0]) * f, line[i - 1][1] + (line[i][1] - line[i - 1][1]) * f]; }
+  function mpSub(line, cum, s0, s1) { var out = [mpAt(line, cum, s0)]; for (var i = 0; i < line.length; i++) if (cum[i] > s0 && cum[i] < s1) out.push(line[i]); out.push(mpAt(line, cum, s1)); return out; }
+  // the managers along the line: the 便覧 nodes in driving order -> their place on the line -> the manager of each link between them
+  function mpMgFromNodes(nodes, line, cum) {
+    var kx = Math.cos(line[0][0] * Math.PI / 180) * 111320, ky = 110540, seq = [], j = 1;
+    nodes.forEach(function (nd) {
+      var best = 1e18, bs = 0, bj = j;
+      for (var t2 = Math.max(1, j - 2); t2 < Math.min(line.length, j + 800); t2++) {
+        var ax = line[t2 - 1][1] * kx, ay = line[t2 - 1][0] * ky, bx = line[t2][1] * kx, by = line[t2][0] * ky, px = nd.lon * kx, py = nd.lat * ky;
+        var dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy, f = L2 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / L2)) : 0;
+        var ex = ax + dx * f - px, ey = ay + dy * f - py, d = ex * ex + ey * ey;
+        if (d < best) { best = d; bj = t2; bs = cum[t2 - 1] + (cum[t2] - cum[t2 - 1]) * f; }
+      }
+      if (best < 80 * 80) { j = bj; if (!seq.length || bs >= seq[seq.length - 1].s) seq.push({ nd: nd, s: bs }); }
+    });
+    var runs = [];
+    for (var i = 1; i < seq.length; i++) {
+      var a = seq[i - 1], b = seq[i]; if (b.s - a.s < 0.5) continue;
+      var ka = bnKey(a.nd.m, a.nd.n), kb = bnKey(b.nd.m, b.nd.n), g = BN.mg[ka + '|' + kb];
+      if (!g && bnDist(a.nd, b.nd) < 6000) {   // not joined directly: the manager of the longest link on the 便覧 path between them
+        var pth = bnPath(ka, kb), bl = -1;
+        if (pth) for (var q = 1; q < pth.length; q++) { var gq = BN.mg[pth[q - 1] + '|' + pth[q]], lq = bnDist(BN.node[pth[q - 1]], BN.node[pth[q]]); if (gq && lq > bl) { bl = lq; g = gq; } }
+      }
+      var k = g ? g.k : 0, m = g ? g.m : '', r = g ? g.r : '', last = runs[runs.length - 1];
+      if (last && last.m === m && last.r === r) last.s1 = b.s; else runs.push({ s0: a.s, s1: b.s, k: k, m: m, r: r });
+    }
+    // tiny pieces (inside a junction, a missing link) go to the run before; then the same manager and road join up again
+    var out = [];
+    runs.forEach(function (r) { var last = out[out.length - 1]; if (last && (r.s1 - r.s0 < 40 || (!r.k && r.s1 - r.s0 < 150))) last.s1 = r.s1; else if (last && last.m === r.m && last.r === r.r) last.s1 = r.s1; else out.push(r); });
+    for (var u = 1; u < out.length - 1; u++) if (!out[u].k && out[u - 1].m === out[u + 1].m && out[u].s1 - out[u].s0 < (out[u - 1].r === out[u + 1].r ? 10000 : 3000)) { out[u - 1].s1 = out[u + 1].s1; out.splice(u, 2); u--; }   // a gap inside one manager's road
+    if (out.length > 1 && out[0].s1 - out[0].s0 < 40) { out[1].s0 = out[0].s0; out.shift(); }
+    var tot = cum[cum.length - 1];
+    if (out.length) { if (out[0].s0 < 300) out[0].s0 = 0; else out.unshift({ s0: 0, s1: out[0].s0, k: 0, m: '', r: '' }); }
+    if (out.length) { if (tot - out[out.length - 1].s1 < 300) out[out.length - 1].s1 = tot; else out.push({ s0: out[out.length - 1].s1, s1: tot, k: 0, m: '', r: '' }); }
+    return out.length && out.some(function (r) { return r.k; }) ? out : null;
+  }
+  // a KML or a drawn route: find the 便覧 nodes along the line first (the same matching as the dfz)
+  function mpMgByMatch(line, cum) {
+    var la = [90, 180], lb = [-90, -180]; line.forEach(function (q) { la = [Math.min(la[0], q[0]), Math.min(la[1], q[1])]; lb = [Math.max(lb[0], q[0]), Math.max(lb[1], q[1])]; });
+    var tl = bnTilesFor(la[0] - 0.01, la[1] - 0.01, lb[0] + 0.01, lb[1] + 0.01); if (tl.length > 30) return Promise.resolve(null);
+    return bnLoad(tl).then(function () {
+      var r = null; try { r = bnMatch(line); } catch (e) { r = null; }
+      if (!r || !r.ids || r.ids.length < 2) return null;
+      return mpMgFromNodes(r.ids.map(function (id) { return BN.node[idKey(id)]; }).filter(Boolean), line, cum);
+    }, function () { return null; });
+  }
+  // the list of managers: page(s) after the maps
+  function mpMgPages(D) {
+    var rows = D.mg, per = 24, n = Math.ceil(rows.length / per), out = [];
+    for (var pg = 0; pg < n; pg++) {
+      var c = document.createElement('canvas'); c.width = MP.W; c.height = MP.H; var g = c.getContext('2d');
+      g.fillStyle = '#fff'; g.fillRect(0, 0, MP.W, MP.H); g.fillStyle = '#111'; g.textBaseline = 'alphabetic';
+      g.font = 'bold 34px ' + MPF; g.fillText('道路管理者の一覧' + (n > 1 ? ' ' + (pg + 1) + '／' + n : ''), 24, 46);
+      g.font = '22px ' + MPF; g.fillStyle = '#444'; g.fillText('出発から到着の順。道路情報便覧のデータ（区間ごとの道路管理者）から。協議先は許可証・e-特車で確かめてください', 24, 80);
+      g.textAlign = 'right'; g.fillText(D.name + '　' + D.date, MP.W - 24, 46); g.textAlign = 'start';
+      var X = [30, 110, 480, 640, 1240], y = MP.TOP + 40;
+      g.font = 'bold 22px ' + MPF; g.fillStyle = '#111'; ['No.', '出発からの区間', '長さ', '道路管理者', '路線'].forEach(function (h, i) { g.fillText(h, X[i], y); });
+      g.strokeStyle = '#333'; g.lineWidth = 2; g.beginPath(); g.moveTo(24, y + 12); g.lineTo(MP.W - 24, y + 12); g.stroke();
+      g.font = '22px ' + MPF;
+      rows.slice(pg * per, pg * per + per).forEach(function (r, i) {
+        var yy = y + 50 + i * 42, no = pg * per + i + 1;
+        if (no % 2 === 0) { g.fillStyle = '#f3f5f8'; g.fillRect(24, yy - 30, MP.W - 48, 42); }
+        g.fillStyle = '#111'; g.fillText(String(no), X[0], yy); g.fillText(fmtKm(r.s0) + ' 〜 ' + fmtKm(r.s1), X[1], yy); g.fillText(fmtKm(r.s1 - r.s0), X[2], yy);
+        g.fillStyle = MGC[r.k]; g.fillRect(X[3], yy - 20, 26, 22); g.fillStyle = '#111';
+        g.font = 'bold 22px ' + MPF; g.fillText(r.m || '管理者不明（便覧の道と合わせられない所）', X[3] + 38, yy); g.font = '22px ' + MPF;
+        g.fillText(r.r || '', X[4], yy);
+      });
+      // the colours
+      var lx = 24, ly = MP.H - 18; g.font = '20px ' + MPF;
+      [1, 2, 3, 4, 5].forEach(function (k) { g.fillStyle = MGC[k]; g.fillRect(lx, ly - 16, 40, 12); g.fillStyle = '#111'; g.fillText(MGN[k], lx + 48, ly); lx += 70 + g.measureText(MGN[k]).width; });
+      out.push(c);
+    }
+    return out;
   }
   var MPF = '"Hiragino Sans", "Yu Gothic", "Meiryo", "Noto Sans JP", sans-serif';
   function mpPath(g, pts) { g.beginPath(); pts.forEach(function (p, i) { if (i) g.lineTo(p[0], p[1]); else g.moveTo(p[0], p[1]); }); }
@@ -3214,10 +3315,10 @@ function fpDecode(s) {
       var seq = [];
       ids.forEach(function (id) { var nd = BN.node[idKey(id)]; if (!nd) return; var last = seq[seq.length - 1]; if (last && (last === nd || bnDist(last, nd) < 20)) return; seq.push(nd); });
       if (seq.length < 2) { toast('ファイルの交差点が見つかりませんでした'); return; }
-      var chain = [seq[0]];
+      var chain = [seq[0]], full = [seq[0]];
       for (var i = 1; i < seq.length; i++) {
         var path = bnPath(bnKey(seq[i - 1].m, seq[i - 1].n), bnKey(seq[i].m, seq[i].n));
-        (path ? path.slice(1).map(function (k) { return BN.node[k]; }) : [seq[i]]).forEach(function (nd) { if (bnDist(chain[chain.length - 1], nd) >= 20) chain.push(nd); });
+        (path ? path.slice(1).map(function (k) { return BN.node[k]; }) : [seq[i]]).forEach(function (nd) { full.push(nd); if (bnDist(chain[chain.length - 1], nd) >= 20) chain.push(nd); });
       }
       var line = chain.map(function (nd) { return [nd.lat, nd.lon]; });
       if (from && H(from, line[0]) > 20) line.unshift(from);
@@ -3225,7 +3326,7 @@ function fpDecode(s) {
       var cum = [0]; for (var j = 1; j < line.length; j++) cum.push(cum[j - 1] + H(line[j - 1], line[j]));
       var named = chain.map(function (nd) { return { lat: nd.lat, lon: nd.lon, name: String(names[bnId(nd)] || nd.name || '') }; }).filter(function (x) { return x.name; });
       var nm0 = named.length && H([named[0].lat, named[0].lon], line[0]) < 30 ? named[0].name : '', nm1 = named.length && H([named[named.length - 1].lat, named[named.length - 1].lon], line[line.length - 1]) < 30 ? named[named.length - 1].name : '';
-      mapPdfOpen({ line: line, turns: mpTurnsOf(line, cum), named: named, fromName: fromName || nm0 || '出発地', toName: toName || nm1 || '到着地', title: title });
+      mapPdfOpen({ line: line, mgNodes: full, turns: mpTurnsOf(line, cum), named: named, fromName: fromName || nm0 || '出発地', toName: toName || nm1 || '到着地', title: title });
     }, function (e) { $('busy').hidden = !S.busy && !S.queue.length; bnFail(e); });
   }
   function mapFromPermit(i) {
@@ -3261,10 +3362,11 @@ function fpDecode(s) {
     var src = S.mpSrc || {}, line = src.line || fullLine(); if (line.length < 2) return;
     var msgEl = $('mpMsg'), say = function (t) { if (msgEl) msgEl.textContent = t; };
     var fromName = ($('mpFrom').value || '出発地').trim(), toName = ($('mpTo').value || '到着地').trim();
-    btn.disabled = true; say('交差点名を調べています…');
+    btn.disabled = true; say('道路管理者を調べています…');
     var cum = [0]; for (var i = 1; i < line.length; i++) cum.push(cum[i - 1] + H(line[i - 1], line[i]));
-    var total = cum[cum.length - 1], now = new Date();
-    mpKeys(line, cum, src.turns, src.named, function (d, n) { if (n > 1) say('交差点名を調べています…（' + d + '／' + n + '）'); }).then(function (keys) {
+    var total = cum[cum.length - 1], now = new Date(), MG = null;
+    (src.mgNodes ? Promise.resolve(null).then(function () { try { return mpMgFromNodes(src.mgNodes, line, cum); } catch (e) { return null; } }) : mpMgByMatch(line, cum).catch(function () { return null; })).then(function (mg) { MG = mg; say('交差点名を調べています…');
+    return mpKeys(line, cum, src.turns, src.named, function (d, n) { if (n > 1) say('交差点名を調べています…（' + d + '／' + n + '）'); }).then(function (keys) {
       S.mpMiss = keys.nameMiss || '';
       var allWay = $('mpAll') && $('mpAll').checked, z = allWay ? 15 : 16, make = allWay ? mpFramesAll : mpFrames, frames = make(line, cum, keys, z);
       while (frames.length > (allWay ? 60 : 24) && z > (allWay ? 12 : 14)) { z--; frames = make(line, cum, keys, z); }
@@ -3272,7 +3374,7 @@ function fpDecode(s) {
       var la = [90, 180], lb = [-90, -180]; line.forEach(function (q) { la = [Math.min(la[0], q[0]), Math.min(la[1], q[1])]; lb = [Math.max(lb[0], q[0]), Math.max(lb[1], q[1])]; });
       var mw = MP.W, mh = MP.H - MP.TOP - MP.BOT, zo = 15;
       while (zo > 5) { var p1 = mpPx(lb[0], la[1], zo), p2 = mpPx(la[0], lb[1], zo); if (p2[0] - p1[0] <= mw * 0.9 && p2[1] - p1[1] <= mh * 0.88) break; zo--; }
-      var D = { line: line, keys: keys, from: line[0], to: line[line.length - 1], fromName: fromName, toName: toName, name: src.title || routeName(), total: total,
+      var D = { line: line, cum: cum, mg: MG, keys: keys, from: line[0], to: line[line.length - 1], fromName: fromName, toName: toName, name: src.title || routeName(), total: total,
         date: now.getFullYear() + '/' + (now.getMonth() + 1) + '/' + now.getDate() };
       var boxes = frames.map(function (f, i) {
         var c = mpPx(f.lat, f.lon, f.z), n = Math.pow(2, f.z) * 256, toLL = function (x, y) { return [Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n))) * 180 / Math.PI, x / n * 360 - 180]; };
@@ -3295,13 +3397,17 @@ function fpDecode(s) {
         }).then(function () { return step(k + 1); });
       };
       return step(0).then(function () {
+        if (!D.mg) return;
+        say('道路管理者の一覧を作っています…');
+        return mpMgPages(D).reduce(function (pr, c) { return pr.then(function () { return new Promise(function (res) { c.toBlob(function (bl) { bl.arrayBuffer().then(function (ab) { pages.push({ jpg: new Uint8Array(ab), w: c.width, h: c.height }); res(); }); }, 'image/jpeg', 0.9); }); }); }, Promise.resolve());
+      }).then(function () {
         if (tiles && miss === tiles) { say('地図を読み込めませんでした（ネットにつながっているか、会社のネットで国土地理院の地図が止められていないか確かめてください）'); btn.disabled = false; return; }
         var ttl = src.title || routeName(), blob = mpPdf(pages, ttl + ' 地図'), name = ttl.replace(/[\\/:*?"<>|]/g, '_').slice(0, 40) + '_地図.pdf';
         S.mpOut = { blob: blob, name: name };
-        say('できました（' + all.length + '枚' + (miss ? '・読めなかった地図の切れ端 ' + miss + '枚' : '') + '）。下の「PDFを保存する」を押してください' + (S.mpMiss ? (S.mpMiss === 'all' ? '。※交差点名を読み込めませんでした（地図データのサーバーが混んでいるか、ネットが止められています）。少し待って、もう一度「PDFを作る」を押してください' : '。※一部の交差点名を読み込めませんでした。もう一度「PDFを作る」を押すと増えることがあります') : '')); btn.disabled = false;
+        say('できました（' + pages.length + '枚' + (D.mg ? '・道路管理者の色分けと一覧つき' : '・道路管理者は出せませんでした（便覧のデータが読めない時）') + (miss ? '・読めなかった地図の切れ端 ' + miss + '枚' : '') + '）。下の「PDFを保存する」を押してください' + (S.mpMiss ? (S.mpMiss === 'all' ? '。※交差点名を読み込めませんでした（地図データのサーバーが混んでいるか、ネットが止められています）。少し待って、もう一度「PDFを作る」を押してください' : '。※一部の交差点名を読み込めませんでした。もう一度「PDFを作る」を押すと増えることがあります') : '')); btn.disabled = false;
         var sv = $('mpSave'); if (sv) sv.hidden = false;
       });
-    }).catch(function (e) { say('作れませんでした（' + ((e && e.message) || e) + '）'); btn.disabled = false; });
+    }); }).catch(function (e) { say('作れませんでした（' + ((e && e.message) || e) + '）'); btn.disabled = false; });
   }
   function openPay(why) {
     if (why === 'plus') { openPlus(); return; }
