@@ -45,6 +45,11 @@ h2{margin:2px 0 12px;font-size:20px}
 .row{display:flex;gap:8px;align-items:center}
 .row .in{flex:1}
 .auto{font-size:12px;color:#15803d;font-weight:700}
+.abox{border-radius:12px;background:#f0fdf4;border:1.5px solid #bbf7d0;padding:10px 12px;display:flex;gap:10px;align-items:center}
+.abox .tx{flex:1;min-width:0;font-size:15px}
+.abox .tx small{display:block;color:var(--sub);font-size:12px}
+.abox.warn{background:#fff7ed;border-color:#fed7aa}
+.abox button{min-height:42px;border-radius:10px;border:1.5px solid var(--line);background:#fff;font-weight:700;padding:0 12px;white-space:nowrap}
 .btn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:52px;border-radius:14px;border:1.5px solid var(--line);background:#fff;font-size:16px;font-weight:800;margin-top:10px}
 .btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}
 .btn.dng{color:#b91c1c;border-color:#fecaca}
@@ -94,7 +99,7 @@ h2{margin:2px 0 12px;font-size:20px}
 <script>
 (function () {
   'use strict';
-  var VER = 'v0.1.0';
+  var VER = 'v0.1.1';
   var $ = function (id) { return document.getElementById(id); };
   var KEY = 'kroute.proj';
   var S = { proj: null, map: null, layers: {}, gps: null, gpsAcc: null, follow: false, edit: null, near: null, nearSkip: {}, photoSlot: null, mini: null, pdf: null };
@@ -216,7 +221,7 @@ h2{margin:2px 0 12px;font-size:20px}
     pts.forEach(function (p) {
       L.marker([p.lat, p.lon], { icon: icon(p), draggable: true, autoPan: true })
         .on('click', function () { openPoint(p.id); })
-        .on('dragend', function (e) { var ll = e.target.getLatLng(); p.lat = ll.lat; p.lon = ll.lng; p.mc = null; save(); draw(); toast('場所を動かしました'); })
+        .on('dragend', function (e) { var ll = e.target.getLatLng(); p.lat = ll.lat; p.lon = ll.lng; p.mc = null; save(); draw(); toast('場所を動かしました'); if (p.auto || !(p.road || p.mgr)) autoRoad(p, true); })
         .addTo(S.layers.pts);
     });
     $('pName').textContent = pr.name || '経路レポート';
@@ -327,9 +332,9 @@ h2{margin:2px 0 12px;font-size:20px}
         '<div class="chips" style="margin-top:8px">' + ['5', '4.8', '4.7', '4.5'].map(function (v) { return '<button class="chip" data-h="' + v + '">' + v + 'm</button>'; }).join('') + '</div>' : '') +
       (p.kind === 'turn' ? '<div class="q">4. 曲がり方は？</div><div class="chips" id="dirs">' + DIRS.map(function (d) { return '<button class="chip' + (p.dir === d ? ' on' : '') + '" data-d="' + d + '">' + d + '</button>'; }).join('') + '</div>' : '') +
       '<div class="q">備考 <small>（例：ガードポール撤去、逆走 開始地点）</small></div><input class="in" id="iNote" value="' + esc(p.note) + '" autocomplete="off">' +
-      '<div class="q">路線名・道路管理者 <span class="auto" id="autoMsg">' + (p.auto ? '道路情報便覧から自動で入れました' : '') + '</span></div>' +
-      '<input class="in" id="iRoad" placeholder="路線名（例：東京都道10号線）" value="' + esc(p.road) + '" autocomplete="off" style="margin-bottom:8px">' +
-      '<input class="in" id="iMgr" placeholder="道路管理者（例：東京都第五建設事務所）" value="' + esc(p.mgr) + '" autocomplete="off">' +
+      '<div class="q">路線名・道路管理者 <small>（場所から自動）</small></div><div id="autoBox"></div>' +
+      '<div id="roadEdit" hidden><input class="in" id="iRoad" placeholder="路線名（例：東京都道10号線）" value="' + esc(p.road) + '" autocomplete="off" style="margin:8px 0">' +
+      '<input class="in" id="iMgr" placeholder="道路管理者（例：東京都第五建設事務所）" value="' + esc(p.mgr) + '" autocomplete="off"></div>' +
       '<div class="q">場所 <small>（点をドラッグで直せます。この見え方が書類の小さな地図になります）</small></div><div id="mini"></div>' +
       '<div class="row" style="margin-top:8px"><button class="btn" id="hereBtn" style="margin:0">◎ 今の場所にする</button></div>' +
       '<button class="btn pri" id="pOk">保存して閉じる</button><button class="btn dng" id="pDel">この記録を消す</button>';
@@ -349,7 +354,23 @@ h2{margin:2px 0 12px;font-size:20px}
       if (p.pin != null && S.proj.pins[p.pin]) S.proj.pins[p.pin].done = 0;
       S.proj.pts = S.proj.pts.filter(function (x) { return x !== p; }); save(); closeSheet(); draw();
     };
+    autoBox(p);
     setTimeout(function () { miniMap(p); }, 60);
+  }
+  // what the box shows: the found road and manager / looking / why it could not look
+  function autoBox(p) {
+    var b = $('autoBox'); if (!b) return;
+    var st = p._st || (p.road || p.mgr ? 'ok' : BN.need ? 'code' : 'wait');
+    if (st === 'ok') b.innerHTML = '<div class="abox"><div class="tx"><b>' + esc(p.road || '（路線名なし）') + '</b><small>' + esc(p.mgr || '（管理者なし）') + (p.auto ? '・道路情報便覧から' : '') + '</small></div><button id="aEdit">直す</button></div>';
+    else if (st === 'code') b.innerHTML = '<div class="abox warn"><div class="tx">自動で調べられませんでした<small>KMLナビの購入コード（オーナーコード）が要ります</small></div><button id="aCode">コードを入れる</button></div>';
+    else if (st === 'none') b.innerHTML = '<div class="abox warn"><div class="tx">この場所の道が便覧に見つかりませんでした<small>点を道の上に動かすと、調べ直します</small></div><button id="aEdit">手で入れる</button></div>';
+    else b.innerHTML = '<div class="abox"><div class="tx">調べています…<small>道路情報便覧から</small></div></div>';
+    if ($('aEdit')) $('aEdit').onclick = function () { $('roadEdit').hidden = false; $('iRoad').focus(); };
+    if ($('aCode')) $('aCode').onclick = function () {
+      var c = prompt('KMLナビの購入コード（またはオーナーコード）', ''); if (!c) return;
+      try { localStorage.setItem('kmlnavi.code', c.trim()); } catch (e) {}
+      BN.tiles = {}; BN.need = 0; p._st = 'wait'; autoBox(p); autoRoad(p, true);
+    };
   }
   function keep(p) {   // the typed fields into the point
     var g = function (id) { var e = $(id); return e ? e.value.trim() : null; };
@@ -399,7 +420,7 @@ h2{margin:2px 0 12px;font-size:20px}
     var m = S.mini = L.map(el, { zoomControl: true, attributionControl: false }).setView(p.mc || [p.lat, p.lon], p.mz || 17);
     L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png', { maxZoom: 18 }).addTo(m);
     if (S.proj.line.length > 1) L.polyline(S.proj.line, { color: '#e11d48', weight: 4 }).addTo(m);
-    L.marker([p.lat, p.lon], { draggable: true, icon: icon(p) }).addTo(m).on('dragend', function (e) { var ll = e.target.getLatLng(); p.lat = ll.lat; p.lon = ll.lng; save(); draw(); });
+    L.marker([p.lat, p.lon], { draggable: true, icon: icon(p) }).addTo(m).on('dragend', function (e) { var ll = e.target.getLatLng(); p.lat = ll.lat; p.lon = ll.lng; save(); draw(); if (p.auto || !(p.road || p.mgr)) { keep(p); autoRoad(p, true); } });
     m.on('moveend zoomend', function () { var c = m.getCenter(); p.mc = [c.lat, c.lng]; p.mz = m.getZoom(); save(); });
   }
   function sheet(html) { $('sbox').innerHTML = html; $('sheet').hidden = false; $('near').hidden = true; }
@@ -418,6 +439,7 @@ h2{margin:2px 0 12px;font-size:20px}
       return (BN.tiles[t] = new Response(new Blob([u8]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer().then(function (ab) { bnParse(ab); return 1; }));
     }
     return (BN.tiles[t] = fetch('api/bn/' + t, { headers: KH() }).then(function (r) {
+      if (r.status === 401 || r.status === 402 || r.status === 403) { BN.need = 1; delete BN.tiles[t]; return 0; }
       if (!r.ok || r.status === 204 || typeof DecompressionStream !== 'function') return 0;
       return new Response(r.body.pipeThrough(new DecompressionStream('deflate'))).arrayBuffer().then(function (ab) { bnParse(ab); return 1; });
     }).catch(function () { delete BN.tiles[t]; return 0; }));
@@ -437,26 +459,78 @@ h2{margin:2px 0 12px;font-size:20px}
     var m = /^(都道|道道|府道|県道)(\d*)号?$/.exec(r);
     if (m && k === 2 && /[都道府県]$/.test(mgr)) return mgr + '道' + (m[2] ? m[2] + '号線' : '');
     if (m) return r + (m[2] ? '線' : '');
-    if (/^(市道|町道|村道|区道)$/.test(r) && /[市町村区]$/.test(mgr)) return mgr + '道';
+    if ((!r || /^(市道|町道|村道|区道)$/.test(r)) && k === 4 && /[市町村区]$/.test(mgr)) return mgr + '道';   // 市町村道 (also the 未収録 roads)
     return r;
+  }
+  var CUM = { n: -1, c: [] };
+  function cumOf() { var L2 = S.proj.line; if (CUM.n !== L2.length || CUM.l !== L2) { var c = [0]; for (var i = 1; i < L2.length; i++) c.push(c[i - 1] + H(L2[i - 1], L2[i])); CUM = { n: L2.length, l: L2, c: c }; } return CUM.c; }
+  function projWin(lat, lon, i0, i1) {   // the place on the route between vertices i0..i1: { s, d }
+    var L2 = S.proj.line, c = cumOf(), kx = Math.cos(lat * Math.PI / 180) * 111320, ky = 110540, best = 1e18, bs = 0;
+    for (var i = Math.max(1, i0); i <= i1; i++) {
+      var ax = L2[i - 1][1] * kx, ay = L2[i - 1][0] * ky, bx = L2[i][1] * kx, by = L2[i][0] * ky, px2 = lon * kx, py = lat * ky;
+      var dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy, f = l2 ? Math.max(0, Math.min(1, ((px2 - ax) * dx + (py - ay) * dy) / l2)) : 0, ex = ax + dx * f - px2, ey = ay + dy * f - py, d = ex * ex + ey * ey;
+      if (d < best) { best = d; bs = c[i - 1] + (c[i] - c[i - 1]) * f; }
+    }
+    return { s: bs, d: Math.sqrt(best) };
+  }
+  function coverLink(p) {
+    var L2 = S.proj.line; if (L2.length < 2) return null;
+    var c = cumOf(), sp = along(p.lat, p.lon); if (sp.d > 150) return null;
+    var i0 = 0, i1 = L2.length - 1;   // only the route within 12 km of the point
+    while (i0 < L2.length - 1 && c[i0] < sp.s - 12000) i0++;
+    while (i1 > 0 && c[i1] > sp.s + 12000) i1--;
+    var la0 = 90, la1 = -90, lo0 = 180, lo1 = -180;
+    for (var i = i0; i <= i1; i++) { la0 = Math.min(la0, L2[i][0]); la1 = Math.max(la1, L2[i][0]); lo0 = Math.min(lo0, L2[i][1]); lo1 = Math.max(lo1, L2[i][1]); }
+    var best = null, bl = 1e18, mem = {};
+    var on = function (k) { if (k in mem) return mem[k]; var q = BN.node[k]; if (!q || q[0] < la0 - 0.002 || q[0] > la1 + 0.002 || q[1] < lo0 - 0.002 || q[1] > lo1 + 0.002) return (mem[k] = null); var r = projWin(q[0], q[1], i0, i1); return (mem[k] = r.d < 260 ? r : null); };
+    for (var j = 0; j < BN.mg.length; j++) {
+      var g = BN.mg[j], ra = on(g[0]); if (!ra) continue; var rb = on(g[1]); if (!rb) continue;
+      var s0 = Math.min(ra.s, rb.s), s1 = Math.max(ra.s, rb.s), len = s1 - s0;
+      if (len < 1 || sp.s < s0 - 5 || sp.s > s1 + 5) continue;
+      var a = BN.node[g[0]], b = BN.node[g[1]], chord = H(a, b);
+      if (len > chord * 1.6 + 300) continue;   // the route goes another way between the two ends
+      if (len < bl) { bl = len; best = g; }
+    }
+    return best;
+  }
+  function routeDir(p) {   // the way the route runs at the point (east, north), or null
+    var L2 = S.proj.line; if (L2.length < 2) return null;
+    var kx = Math.cos(p.lat * Math.PI / 180) * 111320, ky = 110540, best = 1e18, bi = -1;
+    for (var i = 1; i < L2.length; i++) { var mx = ((L2[i - 1][1] + L2[i][1]) / 2 - p.lon) * kx, my = ((L2[i - 1][0] + L2[i][0]) / 2 - p.lat) * ky, d = mx * mx + my * my; if (d < best) { best = d; bi = i; } }
+    if (best > 200 * 200) return null;
+    var i0 = Math.max(0, bi - 3), i1 = Math.min(L2.length - 1, bi + 2), ex = (L2[i1][1] - L2[i0][1]) * kx, ey = (L2[i1][0] - L2[i0][0]) * ky, n = Math.sqrt(ex * ex + ey * ey);
+    return n ? [ex / n, ey / n] : null;
   }
   function autoRoad(p, force) {
     if (!force && (p.road || p.mgr)) return;
+    p._st = 'wait'; if (S.edit === p.id) autoBox(p);
     bnLoad(bnTile(p.lat, p.lon)).then(function (ok) {
-      if (!ok || !BN.mg.length) return;
-      var kx = Math.cos(p.lat * Math.PI / 180) * 111320, ky = 110540, best = null, bd = 45 * 45;
+      var show = function (st) { p._st = st; if (S.edit === p.id) autoBox(p); };
+      if (!ok || !BN.mg.length) { show(BN.need ? 'code' : 'none'); return; }
+      // 1) the 便覧 link whose two ends lie on the route on either side of the point (works for long 高速 links too)
+      var cov = coverLink(p);
+      if (cov) { var best = cov; }
+      else {
+      // 2) otherwise the road nearest the point that runs the same way as the route here
+      var kx = Math.cos(p.lat * Math.PI / 180) * 111320, ky = 110540, best = null, bd = 1e18, dir = routeDir(p);
       for (var i = 0; i < BN.mg.length; i++) {
         var a = BN.node[BN.mg[i][0]], b = BN.node[BN.mg[i][1]]; if (!a || !b) continue;
-        if (Math.abs(a[0] - p.lat) > 0.02 && Math.abs(b[0] - p.lat) > 0.02) continue;
+        if (Math.min(a[0], b[0]) > p.lat + 0.03 || Math.max(a[0], b[0]) < p.lat - 0.03) continue;
         var ax = (a[1] - p.lon) * kx, ay = (a[0] - p.lat) * ky, bx = (b[1] - p.lon) * kx, by = (b[0] - p.lat) * ky;
-        var dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy, f = l2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l2)) : 0, ex = ax + dx * f, ey = ay + dy * f, d = ex * ex + ey * ey;
-        if (d < bd) { bd = d; best = BN.mg[i]; }
+        var dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy, f = l2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l2)) : 0, ex = ax + dx * f, ey = ay + dy * f, d = Math.sqrt(ex * ex + ey * ey);
+        if (d > 250 || !l2) continue;
+        var sc = d;
+        if (dir) { var cs = Math.abs((dx * dir[0] + dy * dir[1]) / Math.sqrt(l2)); if (d > 40 && cs < 0.82) continue; sc += (1 - cs) * 120; }
+        else if (d > 45) continue;
+        if (sc < bd) { bd = sc; best = BN.mg[i]; }
       }
-      if (!best) return;
+      }
+      if (!best) { show('none'); return; }
       if (!p.road || force) p.road = roadName(best[4] || '', best[3] || '', best[2]);
       if (!p.mgr || force) p.mgr = best[3] || '';
       p.auto = 1; save();
-      if (S.edit === p.id && $('iRoad')) { $('iRoad').value = p.road; $('iMgr').value = p.mgr; $('autoMsg').textContent = '道路情報便覧から自動で入れました'; }
+      if (S.edit === p.id && $('iRoad')) { $('iRoad').value = p.road; $('iMgr').value = p.mgr; }
+      show('ok');
     });
   }
   /* ---------- list and the project ---------- */
