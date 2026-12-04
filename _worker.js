@@ -277,6 +277,15 @@ async function api(request, env, url) {
       return json({ code: await makeCode(env, subId), ...v, customer: undefined, item: undefined });
     }
     if (p === '/api/pos' || p === '/api/fleet' || p === '/api/ev') return fleet(request, env, url);
+    if (p === '/api/turn-check') {   // only says whether the TURN key is in and works (no keys, no credentials are returned)
+      if (!env.TURN_KEY_ID || !env.TURN_KEY_API_TOKEN) return json({ configured: false, ok: false });
+      try {
+        const r = await fetch('https://rtc.live.cloudflare.com/v1/turn/keys/' + encodeURIComponent(env.TURN_KEY_ID) + '/credentials/generate-ice-servers', { method: 'POST', headers: { authorization: 'Bearer ' + env.TURN_KEY_API_TOKEN, 'content-type': 'application/json' }, body: JSON.stringify({ ttl: 60 }) });
+        let j = {}; try { j = await r.json(); } catch (e) { j = {}; }
+        const n = Array.isArray(j.iceServers) ? j.iceServers.length : 0;
+        return json({ configured: true, ok: r.ok && n > 0, status: r.status });
+      } catch (e) { return json({ configured: true, ok: false }); }
+    }
     if (p === '/api/rtc' || p === '/api/radio') return radio(request, env, url);
     if (p === '/api/me' && isOwner(env, request.headers.get('x-kn-code'))) return json({ paid: true, plus: true, status: 'owner', owner: true });
     // 「購入コードを忘れた」: the same answer whether or not the address bought something
