@@ -96,11 +96,12 @@ h2{margin:2px 0 12px;font-size:20px}
 <input type="file" id="fKml" accept=".kml,.xml,application/vnd.google-earth.kml+xml" hidden>
 <input type="file" id="fCam" accept="image/*" capture="environment" hidden>
 <input type="file" id="fLib" accept="image/*" multiple hidden>
+<input type="file" id="fOpen" accept=".json,application/json" hidden>
 <div id="toast" hidden></div>
 <script>
 (function () {
   'use strict';
-  var VER = 'v0.1.2';
+  var VER = 'v0.1.3';
   var $ = function (id) { return document.getElementById(id); };
   var KEY = 'kroute.proj';
   var S = { proj: null, map: null, layers: {}, gps: null, gpsAcc: null, follow: false, edit: null, near: null, nearSkip: {}, photoSlot: null, mini: null, pdf: null };
@@ -116,15 +117,49 @@ h2{margin:2px 0 12px;font-size:20px}
   function toast(t, ms) { var e = $('toast'); e.textContent = t; e.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(function () { e.hidden = true; }, ms || 2600); }
   function circ(n) { if (n >= 1 && n <= 20) return String.fromCharCode(0x2460 + n - 1); if (n <= 35) return String.fromCharCode(0x3251 + n - 21); if (n <= 50) return String.fromCharCode(0x32B1 + n - 36); return '(' + n + ')'; }
   function blank() { return { v: 1, id: 'p' + Date.now().toString(36), name: '', route: '', from: '', to: '', line: [], pins: [], pts: [] }; }
-  function save() { try { localStorage.setItem(KEY, JSON.stringify(S.proj)); } catch (e) { toast('この端末に保存できませんでした（空き容量）'); } }
-  function load() { try { S.proj = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { S.proj = null; } if (!S.proj) S.proj = blank(); }
+  // the open 現場: localStorage at once (survives a crash or a dead battery); every 現場 also in IndexedDB 'pj' (the list)
+  var MIR = null;
+  function save() {
+    S.proj.t = Date.now();
+    try { localStorage.setItem(KEY, JSON.stringify(S.proj)); } catch (e) { toast('この端末に保存できませんでした（空き容量）'); }
+    clearTimeout(MIR); MIR = setTimeout(pjMirror, 700);
+  }
+  function saveSoon() { clearTimeout(save.k); save.k = setTimeout(function () { save.k = 0; save(); }, 300); }
+  function load() { try { S.proj = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { S.proj = null; } if (!S.proj) { S.proj = blank(); S.lsMissing = 1; } }
+  function emptyProj(pr) { return !pr || (!(pr.line || []).length && !(pr.pts || []).length && !pr.name); }
+  function pjMirror() {
+    clearTimeout(MIR); MIR = null;
+    var pr = S.proj; if (emptyProj(pr)) return Promise.resolve();
+    var snap = JSON.parse(JSON.stringify(pr));
+    return tx('readwrite', function (st) { st.put(snap, snap.id); }, 'pj').catch(function () {});
+  }
+  function pjAll() { return tx('readonly', function (st) { return st.getAll(); }, 'pj').then(function (a) { return a || []; }, function () { return []; }); }
+  function pjDel(id) { return tx('readwrite', function (st) { st.delete(id); }, 'pj').catch(function () {}); }
+  function pjFix() {   // the newest copy wins (one of the two may have been dropped by the phone)
+    return pjAll().then(function (a) {
+      var cur = S.proj, same = a.filter(function (x) { return x.id === cur.id; })[0];
+      if (same && (same.t || 0) > (cur.t || 0)) S.proj = same;
+      else if (S.lsMissing && !same && a.length) { a.sort(function (x, y) { return (y.t || 0) - (x.t || 0); }); S.proj = a[0]; }
+      else { if (!same) pjMirror(); return; }
+      try { localStorage.setItem(KEY, JSON.stringify(S.proj)); } catch (e) {}
+      draw(true);
+    });
+  }
+  function keepProj() {   // the typed 現場 fields
+    var pr = S.proj, g = function (id) { var e = $(id); return e ? e.value.trim() : null; }, v;
+    if ((v = g('jName')) !== null) pr.name = v;
+    if ((v = g('jFrom')) !== null) pr.from = v;
+    if ((v = g('jTo')) !== null) pr.to = v;
+  }
+  function keepAll() { if ($('sheet').hidden) return; var p = S.edit && find(S.edit); if (p) keep(p); keepProj(); }
+  function flushNow() { keepAll(); if (save.k) { clearTimeout(save.k); save.k = 0; } save(); pjMirror(); }
   /* ---------- photos: in IndexedDB (1600 px JPEG) ---------- */
   var DBP = null;
   function db() {
-    if (!DBP) DBP = new Promise(function (res, rej) { var r = indexedDB.open('kroute', 1); r.onupgradeneeded = function () { r.result.createObjectStore('ph'); }; r.onsuccess = function () { res(r.result); }; r.onerror = function () { rej(r.error); }; });
+    if (!DBP) DBP = new Promise(function (res, rej) { var r = indexedDB.open('kroute', 2); r.onupgradeneeded = function () { var d = r.result; if (!d.objectStoreNames.contains('ph')) d.createObjectStore('ph'); if (!d.objectStoreNames.contains('pj')) d.createObjectStore('pj'); }; r.onsuccess = function () { res(r.result); }; r.onerror = function () { rej(r.error); }; });
     return DBP;
   }
-  function tx(mode, fn) { return db().then(function (d) { return new Promise(function (res, rej) { var t = d.transaction('ph', mode), st = t.objectStore('ph'), out = fn(st); t.oncomplete = function () { res(out && out.result); }; t.onerror = function () { rej(t.error); }; }); }); }
+  function tx(mode, fn, store) { store = store || 'ph'; return db().then(function (d) { return new Promise(function (res, rej) { var t = d.transaction(store, mode), st = t.objectStore(store), out = fn(st); t.oncomplete = function () { res(out && out.result); }; t.onerror = function () { rej(t.error); }; }); }); }
   function phPut(id, blob) { return tx('readwrite', function (st) { st.put(blob, id); }); }
   function phGet(id) { return tx('readonly', function (st) { return st.get(id); }); }
   function phDel(id) { return tx('readwrite', function (st) { st.delete(id); }); }
@@ -307,7 +342,7 @@ h2{margin:2px 0 12px;font-size:20px}
     var near = function (q) { var b = null, bd = 80; pins.forEach(function (p) { var d = H([p.lat, p.lon], q); if (d < bd) { bd = d; b = p; } }); return b; };
     var a = near(line[0]), b = near(line[line.length - 1]), mm = /^(.+?)\s*[〜~～-]\s*(.+)$/.exec(segName || '');
     var pr = S.proj;
-    if (pr.pts.length && !confirm('今の記録（' + pr.pts.length + 'か所）は残したまま、ルートだけ入れ替えますか？\n（「キャンセル」で、新しい現場として始めます）')) { resetAll(); pr = S.proj; }
+    if (pr.pts.length && !confirm('今の記録（' + pr.pts.length + 'か所）は残したまま、ルートだけ入れ替えますか？\n（「キャンセル」で、新しい現場として始めます。今の現場は「現場の一覧」に残ります）')) { pjMirror(); S.proj = blank(); S.nearSkip = {}; pr = S.proj; }
     pr.line = line;
     pr.pins = pins.filter(function (p) { return p !== a && p !== b; }).map(function (p) { return { lat: p.lat, lon: p.lon, name: p.name }; });
     pr.from = (a && a.name) || (mm && mm[1]) || pr.from || '出発地';
@@ -405,6 +440,7 @@ h2{margin:2px 0 12px;font-size:20px}
       S.proj.pts = S.proj.pts.filter(function (x) { return x !== p; }); save(); closeSheet(); draw();
     };
     autoBox(p);
+    $('sbox').oninput = function () { keep(p); saveSoon(); };   // what is typed is kept at once (a crash or a dead battery loses nothing)
     setTimeout(function () { miniMap(p); }, 60);
   }
   // what the box shows: the found road and manager / looking / why it could not look
@@ -474,7 +510,7 @@ h2{margin:2px 0 12px;font-size:20px}
     L.marker([p.lat, p.lon], { draggable: true, icon: icon(p) }).addTo(m).on('dragend', function (e) { var ll = e.target.getLatLng(); p.lat = ll.lat; p.lon = ll.lng; save(); draw(); if (p.auto || !(p.road || p.mgr)) { keep(p); autoRoad(p, true); } });
     m.on('moveend zoomend', function () { var c = m.getCenter(); p.mc = [c.lat, c.lng]; p.mz = m.getZoom(); save(); });
   }
-  function sheet(html) { $('sbox').innerHTML = html; $('sheet').hidden = false; $('near').hidden = true; }
+  function sheet(html) { $('sbox').oninput = null; $('sbox').innerHTML = html; $('sheet').hidden = false; $('near').hidden = true; }
   function closeSheet() { if (S.mini) { S.mini.remove(); S.mini = null; } $('sheet').hidden = true; S.edit = null; S.near = null; checkNear(); }
   /* ---------- 路線名・道路管理者: from the 便覧 data (プロ＋); otherwise they are typed ---------- */
   var BN = { tiles: {}, node: {}, mg: [] };
@@ -591,10 +627,10 @@ h2{margin:2px 0 12px;font-size:20px}
       pts.map(function (p) {
         return '<li><span class="no bg-' + p.kind + '">' + esc(p._no) + '</span><span class="tx"><b>' + esc(title(p)) + '</b><span>' + esc([KNAME[p.kind], heightText(p) && '最低 ' + heightText(p), p.dir, p.road, p.mgr, (p.photos || []).length + '枚'].filter(Boolean).join('・')) + '</span></span><button data-id="' + p.id + '">直す</button></li>';
       }).join('') + '</ul>' +
-      '<button class="btn" id="lProj">現場の名前・出発地・目的地</button><button class="btn" id="lClose">閉じる</button><div class="ver">経路レポート ' + VER + '</div>';
+      '<button class="btn" id="lProj">現場の名前・出発地・目的地</button><button class="btn" id="lProjs">📂 現場の一覧・ファイルに保存</button><button class="btn" id="lClose">閉じる</button><div class="ver">経路レポート ' + VER + '</div>';
     sheet(h);
     $('sbox').querySelector('.list').onclick = function (e) { var b = e.target.closest('[data-id]'); if (b) openPoint(b.dataset.id); };
-    $('lProj').onclick = projSheet; $('lClose').onclick = closeSheet;
+    $('lProj').onclick = projSheet; $('lProjs').onclick = projsSheet; $('lClose').onclick = closeSheet;
   }
   function projSheet() {
     var pr = S.proj;
@@ -602,14 +638,141 @@ h2{margin:2px 0 12px;font-size:20px}
       '<div class="q">現場の名前 <small>（書類の見出しに入ります。例：江東SS）</small></div><input class="in" id="jName" value="' + esc(pr.name) + '">' +
       '<div class="q">出発地</div><input class="in" id="jFrom" value="' + esc(pr.from) + '">' +
       '<div class="q">目的地</div><input class="in" id="jTo" value="' + esc(pr.to) + '">' +
-      '<button class="btn pri" id="jOk">保存</button><button class="btn" id="jKml">KMLを読み込む（ルート）</button><button class="btn dng" id="jNew">新しい現場を始める（今の記録を消す）</button>');
+      '<button class="btn pri" id="jOk">保存</button><button class="btn" id="jKml">KMLを読み込む（ルート）</button><button class="btn" id="jList">📂 現場の一覧・ファイルに保存</button><button class="btn" id="jNew">＋ 新しい現場を始める（今の現場は一覧に残ります）</button>');
+    $('sbox').oninput = function () { keepProj(); saveSoon(); };
     $('jOk').onclick = function () {
       pr.name = $('jName').value.trim(); pr.from = $('jFrom').value.trim(); pr.to = $('jTo').value.trim();
       pr.pts.forEach(function (p) { if (p.kind === 'start' && pr.from) p.name = pr.from; if (p.kind === 'goal' && pr.to) p.name = pr.to; });
       save(); closeSheet(); draw();
     };
     $('jKml').onclick = function () { closeSheet(); $('fKml').click(); };
-    $('jNew').onclick = function () { if (!confirm('今の現場の記録と写真を全部消して、新しく始めますか？')) return; resetAll(); closeSheet(); draw(); toast('新しい現場です。KMLを読み込んでください'); };
+    $('jList').onclick = projsSheet;
+    $('jNew').onclick = newProj;
+  }
+  /* ---------- many 現場: list, open, delete; a file with the photos ---------- */
+  function projLabel(pr) { return (pr && (pr.name || pr.route)) || '名前なしの現場'; }
+  function when(t) { if (!t) return ''; var d = new Date(t); return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + d.getHours() + ':' + ('0' + d.getMinutes()).slice(-2); }
+  function nPhotos(pr) { return (pr.pts || []).reduce(function (s, p) { return s + (p.photos || []).length; }, 0); }
+  function photoIds(pr) { var a = []; (pr.pts || []).forEach(function (p) { (p.photos || []).forEach(function (f) { a.push(f.id); }); }); return a; }
+  function newId(c) { return c + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
+  function switchTo(pr, msg) {
+    keepAll();
+    return pjMirror().then(function () {
+      S.proj = pr; S.nearSkip = {}; S.near = null; S.lsMissing = 0; save(); pjMirror();
+      closeSheet(); draw(true); if (msg) toast(msg, 3500);
+    });
+  }
+  function newProj() {
+    if (!confirm('新しい現場を始めますか？\n（今の現場は「現場の一覧」に残ります。あとで開き直せます）')) return;
+    switchTo(blank(), '新しい現場です。KMLを読み込んでください');
+  }
+  function projsSheet() {
+    keepAll(); save();
+    pjMirror().then(pjAll).then(function (a) {
+      var cur = S.proj;
+      a = a.filter(function (x) { return x.id !== cur.id; }); a.push(cur);
+      a.sort(function (x, y) { return (y.t || 0) - (x.t || 0); });
+      S.projs = a;
+      sheet('<h2>現場の一覧（' + a.length + '件）</h2>' +
+        '<p class="note">打った文字・写真・場所は、そのたびにこの端末へ自動で保存しています。電池が切れても、アプリが落ちても、開き直せば続きからです。<br>' +
+        'ただしiPhoneは、長く開かないと中身を消すことがあります。<b>終わった現場は「💾 ファイルに保存」</b>もしておくと安心です（会社のPCでも開いて直せます）。</p>' +
+        '<ul class="list">' + a.map(function (x) {
+          var on = x.id === cur.id;
+          return '<li><span class="tx"><b>' + (on ? '▶ ' : '') + esc(projLabel(x)) + '</b><span style="white-space:normal">' + esc([(x.pts || []).length + 'か所・写真' + nPhotos(x) + '枚', '更新 ' + when(x.t), x.bk ? 'ファイル保存 ' + when(x.bk) : 'ファイル保存 まだ'].join('・')) + '</span></span>' +
+            (on ? '<button disabled style="opacity:.55">開いています</button>' : '<button data-open="' + esc(x.id) + '">開く</button>') +
+            '<button data-del="' + esc(x.id) + '" style="color:#b91c1c">消す</button></li>';
+        }).join('') + '</ul>' +
+        '<button class="btn pri" id="gSave">💾 今の現場をファイルに保存（写真込み）</button>' +
+        '<button class="btn" id="gOpen">📂 ファイルから開く</button>' +
+        '<button class="btn" id="gNew">＋ 新しい現場を始める</button>' +
+        '<button class="btn" id="gClose">閉じる</button><div class="ver">経路レポート ' + VER + '</div>');
+      $('sbox').querySelector('.list').onclick = function (e) {
+        var b = e.target.closest('[data-open],[data-del]'); if (!b) return;
+        var x = S.projs.filter(function (y) { return y.id === (b.dataset.open || b.dataset.del); })[0]; if (!x) return;
+        if (b.dataset.open) switchTo(x, '「' + projLabel(x) + '」を開きました');
+        else delProj(x);
+      };
+      $('gSave').onclick = function () { exportProj(S.proj); };
+      $('gOpen').onclick = function () { $('fOpen').click(); };
+      $('gNew').onclick = newProj;
+      $('gClose').onclick = closeSheet;
+    });
+  }
+  function delProj(x) {
+    if (!confirm('「' + projLabel(x) + '」を消しますか？\n記録と写真（' + nPhotos(x) + '枚）が、この端末から消えます。\n' + (x.bk ? '（ファイル保存 ' + when(x.bk) + ' のファイルは残ります）' : '※ファイルに保存していません。元に戻せません。'))) return;
+    photoIds(x).forEach(function (id) { phDel(id).catch(function () {}); });
+    pjDel(x.id).then(function () {
+      if (x.id === S.proj.id) { S.proj = blank(); S.nearSkip = {}; save(); draw(true); }
+      toast('消しました'); projsSheet();
+    });
+  }
+  function blobToData(b) { return new Promise(function (res) { var r = new FileReader(); r.onload = function () { res(r.result); }; r.onerror = function () { res(''); }; r.readAsDataURL(b); }); }
+  function dataToBlob(d) {
+    var m = /^data:([^;,]+);base64,(.*)$/.exec(d || ''); if (!m) return null;
+    var s = atob(m[2]), u = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) u[i] = s.charCodeAt(i);
+    return new Blob([u], { type: m[1] });
+  }
+  function saveBlob(blob, name, type) {   // a phone: the share sheet (「"ファイル"に保存」); a PC: the downloads
+    var file = null; try { file = new File([blob], name, { type: type }); } catch (e) { file = null; }
+    var dl = function () { var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 60000); };
+    if (file && navigator.canShare && navigator.share && /iPhone|iPad|Android/i.test(navigator.userAgent) && navigator.canShare({ files: [file] })) navigator.share({ files: [file], title: name }).catch(function (e) { if (!e || e.name !== 'AbortError') dl(); });
+    else dl();
+  }
+  function exportProj(pr) {
+    keepAll(); save();
+    sheet('<h2>💾 ファイルに保存</h2><p class="note" id="bkMsg">写真をまとめています…</p><div class="prog"><i id="bkBar"></i></div>' +
+      '<button class="btn pri" id="bkGo" hidden>💾 保存する</button>' +
+      '<p class="note">iPhone：「保存する」のあと、出てきた画面で<b>「"ファイル"に保存」</b>を選んでください（iCloud Drive やこのiPhone内）。<br>PC：ダウンロードのフォルダに入ります。<br>開き直す時は「📂 ファイルから開く」で、このファイルを選びます。</p>' +
+      '<button class="btn" id="bkBack">戻る</button>');
+    $('bkBack').onclick = projsSheet;
+    var ids = photoIds(pr), photos = {}, done = 0;
+    var chain = Promise.resolve();
+    ids.forEach(function (id) {
+      chain = chain.then(function () { return phGet(id); }).then(function (b) { return b ? blobToData(b) : ''; }).then(function (d) {
+        if (d) photos[id] = d; done++;
+        if ($('bkBar')) $('bkBar').style.width = Math.round(done / Math.max(1, ids.length) * 100) + '%';
+      });
+    });
+    chain.then(function () {
+      var snap = JSON.parse(JSON.stringify(pr)), d = new Date(), z = function (n) { return ('0' + n).slice(-2); }; snap.bk = d.getTime();
+      var name = ('経路レポート_' + projLabel(pr) + '_' + d.getFullYear() + z(d.getMonth() + 1) + z(d.getDate()) + '_' + z(d.getHours()) + z(d.getMinutes())).replace(/[\\/:*?"<>|\s]+/g, '_') + '.json';
+      var blob = new Blob([JSON.stringify({ app: 'kroute', v: 1, ver: VER, saved: d.toISOString(), proj: snap, photos: photos })], { type: 'application/json' });
+      if (!$('bkGo')) return;
+      $('bkMsg').innerHTML = '<b>' + esc(name) + '</b><br>' + (snap.pts || []).length + 'か所・写真' + Object.keys(photos).length + '枚・' + (blob.size / 1048576).toFixed(1) + 'MB' + (Object.keys(photos).length < ids.length ? '<br>（読めなかった写真 ' + (ids.length - Object.keys(photos).length) + '枚）' : '');
+      $('bkGo').hidden = false;
+      $('bkGo').onclick = function () { saveBlob(blob, name, 'application/json'); pr.bk = Date.now(); if (pr === S.proj) save(); else tx('readwrite', function (st) { st.put(JSON.parse(JSON.stringify(pr)), pr.id); }, 'pj').catch(function () {}); };
+    }, function () { if ($('bkMsg')) $('bkMsg').textContent = '写真を読めませんでした。もう一度ためしてください'; });
+  }
+  function importText(text) {
+    var o = null; try { o = JSON.parse(text); } catch (e) { o = null; }
+    if (!o || o.app !== 'kroute' || !o.proj || !o.proj.pts) { toast('経路レポートのファイルではありませんでした', 4000); return; }
+    var pr = o.proj, photos = o.photos || {};
+    if (!pr.id) pr.id = blank().id;
+    pr.bk = pr.bk || Date.parse(o.saved) || Date.now();   // it came from a file, so a file exists
+    if (!pr.line) pr.line = []; if (!pr.pins) pr.pins = [];
+    keepAll();
+    toast('ファイルを開いています…', 8000);
+    pjMirror().then(pjAll).then(function (a) {
+      var have = a.filter(function (x) { return x.id === pr.id; })[0] || (S.proj.id === pr.id ? S.proj : null);
+      var copy = !!have && !confirm('この端末に同じ現場「' + projLabel(have) + '」（更新 ' + when(have.t) + '）があります。\nファイルの中身で置き換えますか？\n（「キャンセル」で、別の現場として開きます）');
+      if (copy) { pr.id = blank().id; pr.name = projLabel(pr) + '（コピー）'; }
+      var old = have && !copy ? photoIds(have) : [], keepIds = {}, chain = Promise.resolve(), n = 0;
+      pr.pts.forEach(function (p) {
+        p.photos = (p.photos || []).filter(function (f) { return photos[f.id]; });
+        p.photos.forEach(function (f) {
+          var from = f.id, to = copy ? newId('f') : from; f.id = to; keepIds[to] = 1;
+          chain = chain.then(function () { var b = dataToBlob(photos[from]); if (!b) return; n++; if (URLS[to]) { URL.revokeObjectURL(URLS[to]); delete URLS[to]; } return phPut(to, b); });
+        });
+      });
+      return chain.then(function () {
+        old.forEach(function (id) { if (!keepIds[id]) phDel(id).catch(function () {}); });
+        if (have && !copy && have === S.proj) S.proj = blank();   // so switchTo does not keep the old copy over the new one
+        pr.t = Date.now();
+        return tx('readwrite', function (st) { st.put(JSON.parse(JSON.stringify(pr)), pr.id); }, 'pj').then(function () {
+          return switchTo(pr, '「' + projLabel(pr) + '」を開きました（' + pr.pts.length + 'か所・写真' + n + '枚）');
+        });
+      });
+    }).catch(function () { toast('ファイルを開けませんでした（空き容量が足りないかもしれません）', 5000); });
   }
   /* ---------- the documents (PDF) ---------- */
   var MPF = '"Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "Meiryo", "Noto Sans JP", sans-serif';
@@ -859,15 +1022,16 @@ h2{margin:2px 0 12px;font-size:20px}
   }
   function pdfSave() {
     var o = S.pdf; if (!o) return;
-    var file = null; try { file = new File([o.blob], o.name, { type: 'application/pdf' }); } catch (e) { file = null; }
-    var dl = function () { var a = document.createElement('a'); a.href = URL.createObjectURL(o.blob); a.download = o.name; document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 60000); };
-    if (file && navigator.canShare && navigator.share && /iPhone|iPad|Android/i.test(navigator.userAgent) && navigator.canShare({ files: [file] })) navigator.share({ files: [file], title: o.name }).catch(function (e) { if (!e || e.name !== 'AbortError') dl(); });
-    else dl();
+    saveBlob(o.blob, o.name, 'application/pdf');
   }
   /* ---------- start ---------- */
-  load(); initMap(); draw(true); startGps();
+  load(); initMap(); draw(true); startGps(); pjFix();
+  try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}   // ask the phone not to clear this
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') flushNow(); });
+  window.addEventListener('pagehide', flushNow);
+  $('fOpen').onchange = function () { var f = this.files && this.files[0]; this.value = ''; if (!f) return; f.text().then(importText, function () { toast('ファイルを読めませんでした'); }); };
   $('bKml').onclick = function () { $('fKml').click(); };
-  $('fKml').onchange = function () { var f = this.files && this.files[0]; this.value = ''; if (!f) return; f.text().then(function (t) { try { readKml(t, f.name); } catch (e) { toast(e.message || 'KMLを読めませんでした', 4000); } }); };
+  $('fKml').onchange = function () { var f = this.files && this.files[0]; this.value = ''; if (!f) return; f.text().then(function (t) { if (/^\s*\{/.test(t)) { importText(t); return; } try { readKml(t, f.name); } catch (e) { toast(e.message || 'KMLを読めませんでした', 4000); } }); };
   $('fCam').onchange = function () { var fs = this.files; addPhotos(fs || []); this.value = ''; };
   $('fLib').onchange = function () { var fs = this.files; addPhotos(fs || []); this.value = ''; };
   $('bRec').onclick = function () {
@@ -877,7 +1041,7 @@ h2{margin:2px 0 12px;font-size:20px}
   $('bGps').onclick = function () { S.follow = !S.follow; this.classList.toggle('on', S.follow); if (S.follow && S.gps && S.map) S.map.setView(S.gps, Math.max(S.map.getZoom(), 16)); else if (S.follow) toast('GPSを待っています…'); };
   $('bList').onclick = listSheet; $('bPdf').onclick = pdfSheet;
   $('sheet').onclick = function (e) { if (e.target === this) { var p = S.edit && find(S.edit); if (p) keep(p); save(); closeSheet(); draw(); } };
-  window.__KR = { S: S, ordered: ordered, readKml: readKml, recordAt: recordAt, find: find, photoRows: photoRows, BN: BN, autoRoad: autoRoad };
+  window.__KR = { importText: importText, exportProj: exportProj, projsSheet: projsSheet, pjAll: pjAll, S: S, ordered: ordered, readKml: readKml, recordAt: recordAt, find: find, photoRows: photoRows, BN: BN, autoRoad: autoRoad };
 })();
 </script>
 </body>
