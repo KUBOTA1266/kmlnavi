@@ -41,6 +41,8 @@
     this.on = true; this.ready = false; this.err = ''; this._ch();
     this._hwOn();
     try { var AC = window.AudioContext || window.webkitAudioContext; this.ac = AC ? new AC() : null; if (this.ac && this.ac.resume) this.ac.resume(); } catch (e) { this.ac = null; }
+    // the voice path: STUN, and TURN when the server has a TURN key (it relays over TCP/TLS 443, so it gets through VPNs, blockers and strict Wi-Fi)
+    var iceP = this.o.post('/api/rtc', { op: 'ice' }).then(function (j) { return j && Array.isArray(j.iceServers) && j.iceServers.length ? j : null; }, function () { return null; });
     return navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false }).then(function (mic) {
       if (!self.on) { mic.getTracks().forEach(function (t) { t.stop(); }); return; }
       self.mic = mic;
@@ -48,9 +50,13 @@
       self.tAll = t; self.tGrp = t.clone(); self.tAll.enabled = false; self.tGrp.enabled = false;
       self.micAn = self._an(new MediaStream([t]));
       self.tVad = t.clone(); self.tVad.enabled = true; self.vadAn = self._an(new MediaStream([self.tVad])); self.nf = null;
-      var pc = self.pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.cloudflare.com:3478' }], bundlePolicy: 'max-bundle' });
+      return iceP;
+    }).then(function (ij) {
+      if (!self.on || !self.mic) return;
+      self.turn = !!(ij && ij.turn);
+      var pc = self.pc = new RTCPeerConnection({ iceServers: (ij && ij.iceServers) || [{ urls: 'stun:stun.cloudflare.com:3478' }], bundlePolicy: 'max-bundle' });
       pc.ontrack = function (e) { self._track(e); };
-      pc.onconnectionstatechange = function () { if (pc.connectionState === 'failed' && self.on) { self.err = '声の中継につながりません（電波を確認してください）'; self._ch(); } };
+      pc.onconnectionstatechange = function () { if (pc.connectionState === 'failed' && self.on) { self.err = self.turn ? '声の中継につながりません。「無線から出る」→「無線に入る」で入り直してください' : 'この回線・この端末の設定では、無線の声の道が開きません（電波の強さではありません）。VPN・広告ブロックを切るか、管理者に「抜け道（TURN）」を入れてもらってください'; self._ch(); } };
       self.trA = pc.addTransceiver(self.tAll, { direction: 'sendonly' });
       self.trG = pc.addTransceiver(self.tGrp, { direction: 'sendonly' });
       return self.o.post('/api/rtc', { op: 'new' }).then(function (s) {

@@ -16,7 +16,7 @@
 //   CF_EMAIL_TOKEN, CF_ACCOUNT_ID  instead of RESEND_API_KEY, Cloudflare Email Service (sending to anyone needs Workers Paid)
 //   MAIL_FROM          optional, default "rigvant <info@rigvant.com>"
 // Optional KV binding KN_KV: counts free HERE calls per day.
-// Radio (無線): REALTIME_APP_ID (text) and REALTIME_APP_TOKEN (secret) from Cloudflare Realtime SFU. /api/rtc relays to the SFU, /api/radio keeps who is on and the groups (D1).
+// Radio (無線): REALTIME_APP_ID (text) and REALTIME_APP_TOKEN (secret) from Cloudflare Realtime SFU. Optional TURN: TURN_KEY_ID (text) and TURN_KEY_API_TOKEN (secret). /api/rtc relays to the SFU, /api/radio keeps who is on and the groups (D1).
 // Optional D1 binding KN_DB: positions of the devices that use OWNER_CODE and share their location while navigating
 //   (POST /api/pos from app.html, GET /api/fleet for fleet.html; both only with OWNER_CODE). Tables are made on first use.
 
@@ -584,6 +584,22 @@ async function radio(request, env, url) {
       try { j = await r.json(); } catch (e) { j = { errorCode: 'bad_reply' }; }
       return json(j, r.ok ? 200 : 502);
     };
+    if (b.op === 'ice') {   // TURN for networks where the direct voice path (UDP) is blocked. TURN_KEY_ID (text) + TURN_KEY_API_TOKEN (secret)
+      const stun = [{ urls: 'stun:stun.cloudflare.com:3478' }];
+      if (!env.TURN_KEY_ID || !env.TURN_KEY_API_TOKEN) return json({ iceServers: stun, turn: false });
+      try {
+        const r = await fetch('https://rtc.live.cloudflare.com/v1/turn/keys/' + encodeURIComponent(env.TURN_KEY_ID) + '/credentials/generate-ice-servers', { method: 'POST', headers: { authorization: 'Bearer ' + env.TURN_KEY_API_TOKEN, 'content-type': 'application/json' }, body: JSON.stringify({ ttl: 86400 }) });
+        let j = {};
+        try { j = await r.json(); } catch (e) { j = {}; }
+        const list = Array.isArray(j.iceServers) ? j.iceServers : j.iceServers ? [j.iceServers] : [], clean = [];
+        for (const s of list) {
+          const urls = (Array.isArray(s.urls) ? s.urls : [s.urls]).filter((u) => typeof u === 'string' && !/:53(\?|$)/.test(u));   // port 53 is blocked by browsers
+          if (urls.length) clean.push(Object.assign({}, s, { urls }));
+        }
+        if (!r.ok || !clean.length) return json({ iceServers: stun, turn: false, error: 'turn_failed' });
+        return json({ iceServers: clean, turn: true });
+      } catch (e) { return json({ iceServers: stun, turn: false, error: 'turn_failed' }); }
+    }
     if (b.op === 'new') return call('POST', 'new');
     if (!okSess(b.session)) return json({ error: 'bad_session' }, 400);
     const sp = encodeURIComponent(b.session);
