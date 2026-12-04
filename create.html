@@ -242,7 +242,7 @@ body.pmini #toast{bottom:calc(96px + var(--safe-b))}
     <input type="file" id="dfzFile" hidden>
     <p class="note">地図を長押しすると点を置けます。「binを開く」「tksを開く」で、許可証・申請データの交差点番号からルートを作れます。点はドラッグで動かせます。線を長押しすると、そこに点を足せます。道順は「道順」の ≡ をドラッグして入れ替えられます。あとから足した点は e1、e2 … と表示されます。点をタップすると、名前の変更・削除・線の引き方の切り替えができます。<br>オレンジの丸は、車の種類から見て旋回軌跡を確認したほうがよい曲がり角です（目安）。<br>HEREのキーがないときの道なりの線は、試作用の公開サーバー（OSRM・OpenStreetMap）で、普通車向けの道順です。HEREのトラックのルートも、日本の規制データがすべて入っているとは限りません。どちらの場合も、特殊車両の許可ルートと必ず照らし合わせてください。</p>
     <p class="note">作った線をもとにした運転で起きた事故・損害について、rigvant は責任を負いかねます（利用規約 第6条）。</p>
-    <p class="note" style="text-align:right">KMLナビ v1.1.1</p>
+    <p class="note" style="text-align:right">KMLナビ v1.1.2</p>
   </div>
 </section>
 <div id="toast" role="status" aria-live="polite"></div>
@@ -2717,7 +2717,7 @@ function fpDecode(s) {
     S.conv = m[1];
     try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
     var T = CONV[S.conv];
-    modal('<h2>' + T[0] + ' <small style="font-weight:400;font-size:12px;color:#888">v1.1.1</small></h2><p>' + T[1] + ' のファイルを選んでください。' + (S.conv === 'b2d' ? '許可証の交差点番号を通る順に使い、間に入る交差点は道路情報便覧の道のつながりで足して dfz にします（地図の線は使わないので、ずれは入りません）。' : S.conv === 'map' ? '選ぶだけで、1枚目に全体図、2枚目から曲がる所の詳細図のPDFを作ります（線は引きません。許可証・dfzは交差点を便覧の道でつないだ線、KMLはその線です）。' : '交差点番号の場所に点を置いて、道なりに線を引きます。KMLの保存は、地図で確かめてからです。') + '</p>' +
+    modal('<h2>' + T[0] + ' <small style="font-weight:400;font-size:12px;color:#888">v1.1.2</small></h2><p>' + T[1] + ' のファイルを選んでください。' + (S.conv === 'b2d' ? '許可証の交差点番号を通る順に使い、間に入る交差点は道路情報便覧の道のつながりで足して dfz にします（地図の線は使わないので、ずれは入りません）。' : S.conv === 'map' ? '選ぶだけで、1枚目に全体図、2枚目から曲がる所の詳細図のPDFを作ります（線は引きません。許可証・dfzは交差点を便覧の道でつないだ線、KMLはその線です）。' : '交差点番号の場所に点を置いて、道なりに線を引きます。KMLの保存は、地図で確かめてからです。') + '</p>' +
       '<button class="btn primary" data-act="convPick">ファイルを選ぶ</button><button class="btn" data-act="close">やめて、地図でルートを作る</button>');
   }
   function whenReady(cb) {   // after the road lines are calculated (at most 30 s)
@@ -2771,13 +2771,13 @@ function fpDecode(s) {
   // places by name near the map (OpenStreetMap: hotels, shops, factories...) + addresses (国土地理院)
   var OVP = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
   function rx(t) { return t.replace(/[\\.*+?^${}()|[\]"]/g, '\\$&'); }
-  function ovp(q, k) {
-    if (k >= 2) return Promise.reject(new Error('overpass'));
-    var ctl = typeof AbortController === 'function' ? new AbortController() : null, to = setTimeout(function () { if (ctl) ctl.abort(); }, 9000);
+  function ovp(q, k, ms) {
+    if (k >= (ms ? 3 : 2)) return Promise.reject(new Error('overpass'));
+    var ctl = typeof AbortController === 'function' ? new AbortController() : null, to = setTimeout(function () { if (ctl) ctl.abort(); }, ms || 9000);
     return fetch(OVP[k], { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal: ctl ? ctl.signal : undefined })
       .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
       .then(function (j) { clearTimeout(to); if (!j || !Array.isArray(j.elements)) throw new Error('bad'); return j.elements; })
-      .catch(function () { clearTimeout(to); return ovp(q, k + 1); });
+      .catch(function () { clearTimeout(to); return ovp(q, k + 1, ms); });
   }
   function poiSearch(q, c) {
     var toks = q.split(/[\s　]+/).filter(Boolean);
@@ -3064,7 +3064,7 @@ function fpDecode(s) {
     if (/^(通過点|通過地点?|経由地|経由点|経由|中継点|中継地|立寄り?(地|点)?|立ち寄り(地|点)?|waypoint|viapoint|via)[0-9０-９A-Za-zＡ-Ｚａ-ｚ_.\-]{0,4}$/i.test(n)) return true;
     return /^(ポイント|地点|目印|ピン|point|wp|pin|placemark|e)?[0-9０-９]*[-_.]?[0-9０-９]*$/i.test(n);
   }
-  function mpKeys(line, cum, turns, named) {
+  function mpKeys(line, cum, turns, named, tick) {
     var near = function (lat, lon) { var best = 1e18, bi = 0; for (var i = 0; i < line.length; i += 1) { var d = H([lat, lon], line[i]); if (d < best) { best = d; bi = i; } } return { d: best, s: cum[bi] }; };
     var keys = [], total = cum[cum.length - 1];
     keys.push({ lat: line[0][0], lon: line[0][1], s: 0, end: 1 });
@@ -3079,17 +3079,31 @@ function fpDecode(s) {
     keys.push({ lat: line[line.length - 1][0], lon: line[line.length - 1][1], s: total, end: 2 });
     keys.sort(function (a, b) { return a.s - b.s; });
     // names of signalised junctions from OpenStreetMap, for the turns that have none
-    var ask = keys.filter(function (k) { return k.turn && !k.name; }).slice(0, 250);
+    var ask = keys.filter(function (k) { return k.turn && !k.name; });
     if (!ask.length) return Promise.resolve(keys);
-    var q = '[out:json][timeout:25];(' + ask.map(function (k) { var c = k.lat.toFixed(6) + ',' + k.lon.toFixed(6); return 'node(around:55,' + c + ')[highway~"^(traffic_signals|motorway_junction)$"][name];node(around:55,' + c + ')[junction][name];'; }).join('') + ');out;';
-    return ovp(q, 0).then(function (els) {
-      ask.forEach(function (k) {
-        var best = null, bd = 56;
-        els.forEach(function (e) { var d = H([k.lat, k.lon], [e.lat, e.lon]) + (e.tags && e.tags.highway === 'traffic_signals' ? 0 : 10); if (d < bd && e.tags && e.tags.name) { bd = d; best = e.tags.name; } });
-        if (best) k.name = String(best).slice(0, 24);
-      });
-      return keys;
-    }, function () { return keys; });
+    var groups = [], gp = null;
+    ask.forEach(function (k) {   // in driving order: a box grows until it is about 4 km across
+      if (gp) {
+        var s = Math.min(gp.s, k.lat), n = Math.max(gp.n, k.lat), w = Math.min(gp.w, k.lon), e = Math.max(gp.e, k.lon);
+        if (n - s < 0.036 && e - w < 0.045 && gp.ks.length < 80) { gp.s = s; gp.n = n; gp.w = w; gp.e = e; gp.ks.push(k); return; }
+      }
+      gp = { s: k.lat, n: k.lat, w: k.lon, e: k.lon, ks: [k] }; groups.push(gp);
+    });
+    var bad = 0, pad = 0.0008;
+    var jobs = groups.map(function (gr) {
+      return function () {
+        var bb = (gr.s - pad).toFixed(5) + ',' + (gr.w - pad).toFixed(5) + ',' + (gr.n + pad).toFixed(5) + ',' + (gr.e + pad).toFixed(5);
+        var q = '[out:json][timeout:25];(node["highway"~"^(traffic_signals|motorway_junction)$"]["name"](' + bb + ');node["junction"]["name"](' + bb + '););out;';
+        return ovp(q, 0, 25000).then(function (els) {
+          gr.ks.forEach(function (k) {
+            var best = null, bd = 56;
+            els.forEach(function (e) { if (!e.tags || !e.tags.name) return; var d = H([k.lat, k.lon], [e.lat, e.lon]) + (e.tags.highway === 'traffic_signals' ? 0 : 10); if (d < bd) { bd = d; best = e.tags.name; } });
+            if (best) k.name = String(best).slice(0, 24);
+          });
+        }, function () { bad++; });
+      };
+    });
+    return mpPool(jobs, 2, tick).then(function () { if (bad) keys.nameMiss = bad === groups.length ? 'all' : 'some'; return keys; });
   }
   function mpBox(line, cum, z, s0, s1) {   // the route between two distances from the start: its size in pixels at zoom z, and its lat / lon box
     var lo = 0, hi = cum.length - 1;
@@ -3250,7 +3264,8 @@ function fpDecode(s) {
     btn.disabled = true; say('交差点名を調べています…');
     var cum = [0]; for (var i = 1; i < line.length; i++) cum.push(cum[i - 1] + H(line[i - 1], line[i]));
     var total = cum[cum.length - 1], now = new Date();
-    mpKeys(line, cum, src.turns, src.named).then(function (keys) {
+    mpKeys(line, cum, src.turns, src.named, function (d, n) { if (n > 1) say('交差点名を調べています…（' + d + '／' + n + '）'); }).then(function (keys) {
+      S.mpMiss = keys.nameMiss || '';
       var allWay = $('mpAll') && $('mpAll').checked, z = allWay ? 15 : 16, make = allWay ? mpFramesAll : mpFrames, frames = make(line, cum, keys, z);
       while (frames.length > (allWay ? 60 : 24) && z > (allWay ? 12 : 14)) { z--; frames = make(line, cum, keys, z); }
       // the whole route on one page
@@ -3283,7 +3298,7 @@ function fpDecode(s) {
         if (tiles && miss === tiles) { say('地図を読み込めませんでした（ネットにつながっているか、会社のネットで国土地理院の地図が止められていないか確かめてください）'); btn.disabled = false; return; }
         var ttl = src.title || routeName(), blob = mpPdf(pages, ttl + ' 地図'), name = ttl.replace(/[\\/:*?"<>|]/g, '_').slice(0, 40) + '_地図.pdf';
         S.mpOut = { blob: blob, name: name };
-        say('できました（' + all.length + '枚' + (miss ? '・読めなかった地図の切れ端 ' + miss + '枚' : '') + '）。下の「PDFを保存する」を押してください'); btn.disabled = false;
+        say('できました（' + all.length + '枚' + (miss ? '・読めなかった地図の切れ端 ' + miss + '枚' : '') + '）。下の「PDFを保存する」を押してください' + (S.mpMiss ? (S.mpMiss === 'all' ? '。※交差点名を読み込めませんでした（地図データのサーバーが混んでいるか、ネットが止められています）。少し待って、もう一度「PDFを作る」を押してください' : '。※一部の交差点名を読み込めませんでした。もう一度「PDFを作る」を押すと増えることがあります') : '')); btn.disabled = false;
         var sv = $('mpSave'); if (sv) sv.hidden = false;
       });
     }).catch(function (e) { say('作れませんでした（' + ((e && e.message) || e) + '）'); btn.disabled = false; });
