@@ -2036,9 +2036,10 @@ body.navon .leaflet-bottom{bottom:0}
     ro.observe($('bar')); ro.observe($('nav'));
   }
   bind();
-  if (location.hash === '#last') { var l0 = stored(); try { history.replaceState(null, '', location.pathname); } catch (e) {} if (l0) openText(l0.text, l0.name); }
-  initMap();
-  startScreen();
+  // from ルート作成「ナビで走る」(app.html#last): open that route and stay on it (the start screen only when nothing could be opened)
+  var opened = false;
+  if (location.hash === '#last') { var l0 = stored(); try { history.replaceState(null, '', location.pathname); } catch (e) {} if (l0) { openText(l0.text, l0.name); opened = !!S.route; } }
+  if (!opened) { initMap(); startScreen(); }
 })();
 
 </script>
