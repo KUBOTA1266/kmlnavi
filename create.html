@@ -242,6 +242,7 @@ body.pmini #toast{bottom:calc(96px + var(--safe-b))}
     <input type="file" id="dfzFile" hidden>
     <p class="note">地図を長押しすると点を置けます。「binを開く」「tksを開く」で、許可証・申請データの交差点番号からルートを作れます。点はドラッグで動かせます。線を長押しすると、そこに点を足せます。道順は「道順」の ≡ をドラッグして入れ替えられます。あとから足した点は e1、e2 … と表示されます。点をタップすると、名前の変更・削除・線の引き方の切り替えができます。<br>オレンジの丸は、車の種類から見て旋回軌跡を確認したほうがよい曲がり角です（目安）。<br>HEREのキーがないときの道なりの線は、試作用の公開サーバー（OSRM・OpenStreetMap）で、普通車向けの道順です。HEREのトラックのルートも、日本の規制データがすべて入っているとは限りません。どちらの場合も、特殊車両の許可ルートと必ず照らし合わせてください。</p>
     <p class="note">作った線をもとにした運転で起きた事故・損害について、rigvant は責任を負いかねます（利用規約 第6条）。</p>
+    <p class="note" style="text-align:right">KMLナビ v1.1.1</p>
   </div>
 </section>
 <div id="toast" role="status" aria-live="polite"></div>
@@ -2716,7 +2717,7 @@ function fpDecode(s) {
     S.conv = m[1];
     try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
     var T = CONV[S.conv];
-    modal('<h2>' + T[0] + '</h2><p>' + T[1] + ' のファイルを選んでください。' + (S.conv === 'b2d' ? '許可証の交差点番号を通る順に使い、間に入る交差点は道路情報便覧の道のつながりで足して dfz にします（地図の線は使わないので、ずれは入りません）。' : S.conv === 'map' ? '選ぶだけで、1枚目に全体図、2枚目から曲がる所の詳細図のPDFを作ります（線は引きません。許可証・dfzは交差点を便覧の道でつないだ線、KMLはその線です）。' : '交差点番号の場所に点を置いて、道なりに線を引きます。KMLの保存は、地図で確かめてからです。') + '</p>' +
+    modal('<h2>' + T[0] + ' <small style="font-weight:400;font-size:12px;color:#888">v1.1.1</small></h2><p>' + T[1] + ' のファイルを選んでください。' + (S.conv === 'b2d' ? '許可証の交差点番号を通る順に使い、間に入る交差点は道路情報便覧の道のつながりで足して dfz にします（地図の線は使わないので、ずれは入りません）。' : S.conv === 'map' ? '選ぶだけで、1枚目に全体図、2枚目から曲がる所の詳細図のPDFを作ります（線は引きません。許可証・dfzは交差点を便覧の道でつないだ線、KMLはその線です）。' : '交差点番号の場所に点を置いて、道なりに線を引きます。KMLの保存は、地図で確かめてからです。') + '</p>' +
       '<button class="btn primary" data-act="convPick">ファイルを選ぶ</button><button class="btn" data-act="close">やめて、地図でルートを作る</button>');
   }
   function whenReady(cb) {   // after the road lines are calculated (at most 30 s)
@@ -2987,8 +2988,11 @@ function fpDecode(s) {
       if (fr.z >= 13) mpArrows(g, pts, 170);
       // points: turns (numbered), named points, start, goal; labels kept apart
       var boxes = [];
+      var said = [];
       var label = function (xy, text, col, force) {
         if (!text) return;
+        if (said.some(function (q) { return q.t === text && Math.hypot(q.x - xy[0], q.y - xy[1]) < 140; })) return;
+        said.push({ t: text, x: xy[0], y: xy[1] });
         g.font = 'bold 21px ' + MPF; var tw = g.measureText(text).width + 14, th = 30;
         var tries = [[14, -th - 6], [14, 8], [-tw - 14, -th - 6], [-tw - 14, 8], [-tw / 2, -th - 18], [-tw / 2, 18]];
         for (var i = 0; i < tries.length; i++) {
@@ -3053,6 +3057,13 @@ function fpDecode(s) {
     }
   }
   // the points worth a look, in driving order: start, turns, named points, goal (names: the route's own points, then OpenStreetMap)
+  // a pin name that only says "a point on the way" (通過点・経由地・番号だけ…): not worth a label
+  function mpGeneric(n) {
+    n = String(n || '').replace(/[\s　]+/g, '');
+    if (!n || /^(出発地|到着地|出発|到着|スタート|ゴール)$/.test(n)) return true;
+    if (/^(通過点|通過地点?|経由地|経由点|経由|中継点|中継地|立寄り?(地|点)?|立ち寄り(地|点)?|waypoint|viapoint|via)[0-9０-９A-Za-zＡ-Ｚａ-ｚ_.\-]{0,4}$/i.test(n)) return true;
+    return /^(ポイント|地点|目印|ピン|point|wp|pin|placemark|e)?[0-9０-９]*[-_.]?[0-9０-９]*$/i.test(n);
+  }
   function mpKeys(line, cum, turns, named) {
     var near = function (lat, lon) { var best = 1e18, bi = 0; for (var i = 0; i < line.length; i += 1) { var d = H([lat, lon], line[i]); if (d < best) { best = d; bi = i; } } return { d: best, s: cum[bi] }; };
     var keys = [], total = cum[cum.length - 1];
@@ -3061,6 +3072,7 @@ function fpDecode(s) {
     (named || []).forEach(function (p) {
       if (!p.name) return;
       var nb = near(p.lat, p.lon); if (nb.d > 80 || nb.s < 30 || nb.s > total - 30) return;
+      if (p.pin) { if (!mpGeneric(p.name)) keys.push({ lat: p.lat, lon: p.lon, s: nb.s, name: String(p.name).slice(0, 24), pin: 1 }); return; }   // a pin of the KML: its own label, never a turn's name
       var k = keys.filter(function (x) { return !x.end && Math.abs(x.s - nb.s) < 60; })[0];
       if (k) { if (!k.name) k.name = String(p.name).slice(0, 24); } else keys.push({ lat: p.lat, lon: p.lon, s: nb.s, name: String(p.name).slice(0, 24) });
     });
@@ -3069,11 +3081,11 @@ function fpDecode(s) {
     // names of signalised junctions from OpenStreetMap, for the turns that have none
     var ask = keys.filter(function (k) { return k.turn && !k.name; }).slice(0, 250);
     if (!ask.length) return Promise.resolve(keys);
-    var q = '[out:json][timeout:25];(' + ask.map(function (k) { return 'node(around:45,' + k.lat.toFixed(6) + ',' + k.lon.toFixed(6) + ')[highway=traffic_signals][name];'; }).join('') + ');out;';
+    var q = '[out:json][timeout:25];(' + ask.map(function (k) { var c = k.lat.toFixed(6) + ',' + k.lon.toFixed(6); return 'node(around:55,' + c + ')[highway~"^(traffic_signals|motorway_junction)$"][name];node(around:55,' + c + ')[junction][name];'; }).join('') + ');out;';
     return ovp(q, 0).then(function (els) {
       ask.forEach(function (k) {
-        var best = null, bd = 46;
-        els.forEach(function (e) { var d = H([k.lat, k.lon], [e.lat, e.lon]); if (d < bd && e.tags && e.tags.name) { bd = d; best = e.tags.name; } });
+        var best = null, bd = 56;
+        els.forEach(function (e) { var d = H([k.lat, k.lon], [e.lat, e.lon]) + (e.tags && e.tags.highway === 'traffic_signals' ? 0 : 10); if (d < bd && e.tags && e.tags.name) { bd = d; best = e.tags.name; } });
         if (best) k.name = String(best).slice(0, 24);
       });
       return keys;
@@ -3166,14 +3178,14 @@ function fpDecode(s) {
     if (!src) {   // the route on the map
       var a = S.pts[0], b = S.pts[S.pts.length - 1];
       src = { line: fullLine(), turns: (S.turns || []).filter(function (t) { return Math.abs(t.deg) >= 25; }),
-        named: S.pts.filter(function (p, i) { return i > 0 && i < S.pts.length - 1 && p.name; }), fromName: (a && a.name) || '出発地', toName: (b && b.name) || '到着地', title: routeName() };
+        named: [], fromName: (a && a.name) || '出発地', toName: (b && b.name) || '到着地', title: routeName() };
     }
     S.mpSrc = src;
     modal('<h2>地図をPDFで保存</h2><p>1枚目にルート全体、2枚目から曲がる所の詳しい地図（出発から到着まで、順番に）。交差点名と、出発地・到着地の名前を書きます。地図は国土地理院の地図です（ネットが要ります）。</p>' +
       '<label class="note" for="mpFrom">出発地の名前</label><input id="mpFrom" type="text" maxlength="30">' +
       '<label class="note" for="mpTo">到着地の名前</label><input id="mpTo" type="text" maxlength="30">' +
       '<label class="note" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="mpAll" style="width:auto"> 詳細図を、途中も切れ目なく全部つなげる（枚数が増えます）</label>' +
-      '<button class="btn primary" data-act="mpGo">PDFを作る</button><p class="note" id="mpMsg"></p><button class="btn" data-act="close">閉じる</button>');
+      '<button class="btn primary" data-act="mpGo">PDFを作る</button><p class="note" id="mpMsg"></p><button class="btn primary" data-act="mpSave" id="mpSave" hidden>PDFを保存する</button><button class="btn" data-act="close">閉じる</button>');
     $('mpFrom').value = src.fromName || '出発地'; $('mpTo').value = src.toName || '到着地';
   }
   // straight from a file: the permit's intersections joined along the 便覧 roads (no route calculation), or a KML's own line
@@ -3219,8 +3231,17 @@ function fpDecode(s) {
     var stops = parsed.stops || [], nameAt = function (q) { var best = '', bd = 60; stops.forEach(function (st) { var d = H([st.lat, st.lon], q); if (d < bd && !/^(出発地|到着地)$/.test(st.name)) { bd = d; best = st.name; } }); return best; };
     var turns = parsed.hints && parsed.hints.length ? parsed.hints.map(function (h) { return { lat: h.lat, lon: h.lon, deg: h.deg }; }) : mpTurnsOf(line, cum);
     var segName = (parsed.segments[0] && parsed.segments[0].name) || '', mm = /^(.+?)\s*〜\s*(.+)$/.exec(segName);
-    mapPdfOpen({ line: line, turns: turns, named: stops, fromName: nameAt(line[0]) || (mm && mm[1]) || '出発地', toName: nameAt(line[line.length - 1]) || (mm && mm[2]) || '到着地',
+    mapPdfOpen({ line: line, turns: turns, named: stops.map(function (st) { return { lat: st.lat, lon: st.lon, name: st.name, pin: 1 }; }), fromName: nameAt(line[0]) || (mm && mm[1]) || '出発地', toName: nameAt(line[line.length - 1]) || (mm && mm[2]) || '到着地',
       title: parsed.name || String(fname || '').replace(/\.[^.]+$/, '') || 'ルート' });
+  }
+  // saving: on a phone the share sheet (「"ファイル"に保存」); elsewhere, or when sharing is not possible, a download
+  function mapPdfSave() {
+    var o = S.mpOut; if (!o) return;
+    var file = null; try { file = new File([o.blob], o.name, { type: 'application/pdf' }); } catch (e) { file = null; }
+    var dl = function () { var a = document.createElement('a'); a.href = URL.createObjectURL(o.blob); a.download = o.name; document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 60000); };
+    if (file && navigator.canShare && navigator.share && /iPhone|iPad|Android/i.test(navigator.userAgent) && navigator.canShare({ files: [file] })) {
+      navigator.share({ files: [file], title: o.name }).catch(function (e) { if (!e || e.name !== 'AbortError') dl(); });
+    } else dl();
   }
   function mapPdfMake(btn) {
     var src = S.mpSrc || {}, line = src.line || fullLine(); if (line.length < 2) return;
@@ -3261,14 +3282,9 @@ function fpDecode(s) {
       return step(0).then(function () {
         if (tiles && miss === tiles) { say('地図を読み込めませんでした（ネットにつながっているか、会社のネットで国土地理院の地図が止められていないか確かめてください）'); btn.disabled = false; return; }
         var ttl = src.title || routeName(), blob = mpPdf(pages, ttl + ' 地図'), name = ttl.replace(/[\\/:*?"<>|]/g, '_').slice(0, 40) + '_地図.pdf';
-        var file = null; try { file = new File([blob], name, { type: 'application/pdf' }); } catch (e) { file = null; }
-        say('できました（' + all.length + '枚' + (miss ? '・読めなかった地図の切れ端 ' + miss + '枚' : '') + '）'); btn.disabled = false;
-        if (file && navigator.canShare && navigator.canShare({ files: [file] }) && /iPhone|iPad|Android/i.test(navigator.userAgent)) {
-          navigator.share({ files: [file], title: name }).catch(function () {});
-        } else {
-          var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
-          setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
-        }
+        S.mpOut = { blob: blob, name: name };
+        say('できました（' + all.length + '枚' + (miss ? '・読めなかった地図の切れ端 ' + miss + '枚' : '') + '）。下の「PDFを保存する」を押してください'); btn.disabled = false;
+        var sv = $('mpSave'); if (sv) sv.hidden = false;
       });
     }).catch(function (e) { say('作れませんでした（' + ((e && e.message) || e) + '）'); btn.disabled = false; });
   }
@@ -3319,6 +3335,7 @@ function fpDecode(s) {
     else if (act === 'convPick') { $('modal').hidden = true; if (needPro()) $('dfzFile').click(); }
     else if (act === 'b2dPick') { b2dWrite(+b.getAttribute('data-i')); }
     else if (act === 'm2Pick') { mapFromPermit(+b.getAttribute('data-i')); }
+    else if (act === 'mpSave') mapPdfSave();
     else if (act === 'b2dMap') { $('modal').hidden = true; useTks(+b.getAttribute('data-i')); }
     else if (act === 'convSave' || act === 'convShare') { if (S.srv && !S.pro) { openPay('kml'); return; } $('modal').hidden = true; if (act === 'convSave') download(); else share(); }
     else if (act === 'code') showCode(false);

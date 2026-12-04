@@ -240,7 +240,7 @@ body.navon .leaflet-bottom{bottom:0}
 </header>
 
 <section id="start" class="sheet">
-  <h1>KMLナビ <span class="free">無料版</span></h1>
+  <h1>KMLナビ <span class="free">無料版</span> <small style="font-weight:400;font-size:12px;color:#888">v1.1.1</small></h1>
   <p class="lead">KMLの線どおりにだけ案内するナビです。勝手にルートを引き直しません。</p>
   <div class="stack">
     <button id="openBtn" class="btn primary">KMLファイルを開く</button>
@@ -1821,7 +1821,7 @@ body.navon .leaflet-bottom{bottom:0}
       name: function () { return (($('who') && $('who').value) || '').trim() || '名前なし'; },
       post: function (p, b) { return fetch(p, { method: 'POST', headers: H(), body: JSON.stringify(b) }).then(function (r) { return r.json(); }); },
       get: function (p) { return fetch(p, { headers: H(), cache: 'no-store' }).then(function (r) { return r.json(); }); },
-      canTalkAll: function (src) { return src === 'hw' || src === 'key' || !rdMoving(); },  // earphone / car buttons are hands-free, so they work while driving
+      canTalkAll: function () { return true; },  // the one talking is usually the passenger: the screen button works while driving too
       onChange: rdUI });
     try { RD.mute = localStorage.getItem('kmlnavi.rdmute') === '1'; } catch (e) {}
     show('rdBox', true); rdUI();
@@ -1848,7 +1848,7 @@ body.navon .leaflet-bottom{bottom:0}
     show('rdMic', grp); show('rdMic2', grp);
     $('rdMic').textContent = RD.mute ? '👂 聞くだけ' : '🎙 話す'; $('rdMic').classList.toggle('mute', RD.mute);
     $('rdMic2').textContent = RD.mute ? '👂 班は聞くだけ（押すと話せる）' : '🎙 班で話す（押すと聞くだけ）'; $('rdMic2').classList.toggle('mute', RD.mute);
-    var mv = rdMoving();
+    var mv = false;   // talking is no longer only for when stopped
     ['rdPtt', 'rdPtt2'].forEach(function (id) { var b = $(id); b.classList.toggle('on', RD.ptt); b.classList.toggle('dis', !ok || mv); });
     $('rdPtt').textContent = RD.ptt ? '話しています' : mv ? '停車中に話す' : '全員に話す';
     $('rdSpk').textContent = spk; show('rdSpk', !!spk);
@@ -1856,7 +1856,7 @@ body.navon .leaflet-bottom{bottom:0}
     miniBar();
   }
   function rdPttBind(b) {
-    var down = function (e) { e.preventDefault(); if (!RD || !RD.ready) return; if (!RD.pttDown()) toast('走っているあいだは画面のボタンでは話せません。止まってから押すか、イヤホンのボタンを使ってください（聞くのはそのままできます）'); };
+    var down = function (e) { e.preventDefault(); if (!RD || !RD.ready) return; if (!RD.pttDown()) toast('今は話せません。無線につながっているか確かめてください'); };
     var up = function () { if (RD) RD.pttUp(); };
     b.addEventListener('pointerdown', down); b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); b.addEventListener('pointerleave', up);
     b.addEventListener('contextmenu', function (e) { e.preventDefault(); });
