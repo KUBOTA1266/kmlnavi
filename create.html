@@ -242,7 +242,7 @@ body.pmini #toast{bottom:calc(96px + var(--safe-b))}
     <input type="file" id="dfzFile" hidden>
     <p class="note">地図を長押しすると点を置けます。「binを開く」「tksを開く」で、許可証・申請データの交差点番号からルートを作れます。点はドラッグで動かせます。線を長押しすると、そこに点を足せます。道順は「道順」の ≡ をドラッグして入れ替えられます。あとから足した点は e1、e2 … と表示されます。点をタップすると、名前の変更・削除・線の引き方の切り替えができます。<br>オレンジの丸は、車の種類から見て旋回軌跡を確認したほうがよい曲がり角です（目安）。<br>HEREのキーがないときの道なりの線は、試作用の公開サーバー（OSRM・OpenStreetMap）で、普通車向けの道順です。HEREのトラックのルートも、日本の規制データがすべて入っているとは限りません。どちらの場合も、特殊車両の許可ルートと必ず照らし合わせてください。</p>
     <p class="note">作った線をもとにした運転で起きた事故・損害について、rigvant は責任を負いかねます（利用規約 第6条）。</p>
-    <p class="note" style="text-align:right">KMLナビ v1.3.2</p>
+    <p class="note" style="text-align:right">KMLナビ v1.3.3</p>
   </div>
 </section>
 <div id="toast" role="status" aria-live="polite"></div>
@@ -2725,7 +2725,7 @@ function fpDecode(s) {
     S.conv = m[1];
     try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
     var T = CONV[S.conv];
-    modal('<h2>' + T[0] + ' <small style="font-weight:400;font-size:12px;color:#888">v1.3.2</small></h2><p>' + T[1] + ' のファイルを選んでください。' + (S.conv === 'b2d' ? '許可証の交差点番号を通る順に使い、間に入る交差点は道路情報便覧の道のつながりで足して dfz にします（地図の線は使わないので、ずれは入りません）。' : S.conv === 'map' ? '選ぶだけで、1枚目に全体図、2枚目から曲がる所の詳細図のPDFを作ります（線は引きません。許可証・dfzは交差点を便覧の道でつないだ線、KMLはその線です）。' : '交差点番号の場所に点を置いて、道なりに線を引きます。KMLの保存は、地図で確かめてからです。') + '</p>' +
+    modal('<h2>' + T[0] + ' <small style="font-weight:400;font-size:12px;color:#888">v1.3.3</small></h2><p>' + T[1] + ' のファイルを選んでください。' + (S.conv === 'b2d' ? '許可証の交差点番号を通る順に使い、間に入る交差点は道路情報便覧の道のつながりで足して dfz にします（地図の線は使わないので、ずれは入りません）。' : S.conv === 'map' ? '選ぶだけで、1枚目に全体図、2枚目から曲がる所の詳細図のPDFを作ります（線は引きません。許可証・dfzは交差点を便覧の道でつないだ線、KMLはその線です）。' : '交差点番号の場所に点を置いて、道なりに線を引きます。KMLの保存は、地図で確かめてからです。') + '</p>' +
       '<button class="btn primary" data-act="convPick">ファイルを選ぶ</button><button class="btn" data-act="close">やめて、地図でルートを作る</button>');
   }
   function whenReady(cb) {   // after the road lines are calculated (at most 30 s)

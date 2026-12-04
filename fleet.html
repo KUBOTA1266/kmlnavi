@@ -38,7 +38,7 @@ body.lmin #cars{display:none}
 .car small{display:block;font-size:12.5px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .car .r{text-align:right;font-size:12.5px;color:var(--sub);white-space:nowrap}
 .car .r b{font-size:15.5px;color:var(--ink)}
-.st{font-weight:700}.st.ng{color:var(--ng)}.st.old{color:var(--old)}.st.ok{color:var(--ok)}
+.st{font-weight:700}.st.ng{color:var(--ng)}.st.old{color:var(--old)}.st.ok{color:var(--ok)}.st.stale{color:#b45309}
 .empty{padding:10px 6px;color:var(--sub);font-size:14px;line-height:1.6}
 .fab{position:fixed;right:calc(10px + env(safe-area-inset-right,0px));z-index:1001;min-height:44px;padding:0 14px;border-radius:22px;border:none;background:#fff;box-shadow:0 3px 12px rgba(0,0,0,.25);font-weight:700;font-size:14.5px;cursor:pointer}
 #followBtn{bottom:calc(var(--lh,120px) + 12px);background:var(--sign);color:#fff}
@@ -197,7 +197,7 @@ body.lmin #list{bottom:auto}
 </div>
 <div id="busy" hidden></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-<script src="radio.js?v=1.3.2"></script>
+<script src="radio.js?v=1.3.3"></script>
 <script>
 (function () {
   'use strict';
@@ -216,6 +216,7 @@ body.lmin #list{bottom:auto}
   function state(c, now) {
     if (!c.nav) return { k: 'old', t: '案内終了' };
     if (now - c.t > 5 * 60e3) return { k: 'old', t: '更新なし' };
+    if (now - c.t > 70e3) return { k: 'stale', t: '位置が止まっています' };   // the phone's navi page is not on screen, or no signal
     if (c.off) return { k: 'ng', t: 'ルート外' };
     return { k: 'ok', t: '案内中' };
   }
@@ -267,8 +268,9 @@ body.lmin #list{bottom:auto}
   }
 
   /* ---------- follow: keep the cars in view without touching ---------- */
+  var closed = false;   // following one car: closed in once already (then the person's zoom is kept)
   function setFollow(on) {
-    follow = on;
+    follow = on; if (on) closed = false;
     $('followBtn').classList.toggle('on', on);
     $('followBtn').textContent = on ? (focus ? '追従中（1台）' : '追従中') : '追従する';
     if (on) doFollow(true);
@@ -288,7 +290,8 @@ body.lmin #list{bottom:auto}
     }
     var P = pads(); prog++;
     if (pts.length === 1) {
-      var z = Math.max(map.getZoom(), 16);
+      var z = !closed ? Math.max(map.getZoom(), 16) : map.getZoom();   // the first time: close in. after that: keep the size the person chose
+      closed = true;
       var off = L.point((P.tl[0] - P.br[0]) / 2, (P.tl[1] - P.br[1]) / 2);
       var c0 = map.unproject(map.project(pts[0], z).subtract(off), z);
       map.setView(c0, z, { animate: true, duration: 1 });
@@ -333,7 +336,7 @@ body.lmin #list{bottom:auto}
   }
   function pick(c) {
     if (!c) return;
-    focus = focus === c.id ? null : c.id;
+    focus = focus === c.id ? null : c.id; closed = false;
     if (!focus && trailL) { map.removeLayer(trailL); trailL = null; }
     setFollow(true);
     draw({ now: Date.now(), cars: cars });
