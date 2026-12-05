@@ -489,6 +489,10 @@ async function fleet(request, env, url) {
     const lat = fnum(b.lat, -90, 90), lon = fnum(b.lon, -180, 180);
     if (lat == null || lon == null) return json({ error: 'bad_pos' }, 400);
     const off = b.off ? 1 : 0, trip = okId(b.trip) ? String(b.trip) : null;
+    if (trip) {   // the manager pressed 到着: tell the phone to end its guidance
+      const tr = await db.prepare('SELECT end FROM trips WHERE trip = ?').bind(trip).first();
+      if (tr && tr.end) { await db.prepare('UPDATE pos SET nav = 0, t = ? WHERE id = ?').bind(now, id).run(); return json({ ok: true, ended: true }); }
+    }
     await db.batch([
       db.prepare('INSERT INTO pos (id, name, lat, lon, spd, hd, acc, route, off, remain, nav, t, trip) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?) ' +
         'ON CONFLICT(id) DO UPDATE SET name = excluded.name, lat = excluded.lat, lon = excluded.lon, spd = excluded.spd, hd = excluded.hd, acc = excluded.acc, route = excluded.route, off = excluded.off, remain = excluded.remain, nav = 1, t = excluded.t, trip = excluded.trip')
@@ -513,7 +517,7 @@ async function fleet(request, env, url) {
   }
   if (q.get('trips')) {
     const days = Math.min(400, Math.max(1, Number(q.get('trips')) || 60));
-    const r = await db.prepare('SELECT trip, dev, name, route, start, end, total, (SELECT COUNT(*) FROM ev WHERE ev.trip = trips.trip AND kind = \'turn\') AS turns FROM trips WHERE start > ? ORDER BY start DESC LIMIT 300').bind(now - days * 86400e3).all();
+    const r = await db.prepare('SELECT trip, dev, name, route, start, end, total, (SELECT COUNT(*) FROM ev WHERE ev.trip = trips.trip AND kind = \'turn\') AS turns, (SELECT COUNT(*) FROM ev WHERE ev.trip = trips.trip AND kind = \'off\') AS offs FROM trips WHERE start > ? ORDER BY start DESC LIMIT 300').bind(now - days * 86400e3).all();
     return json({ now, trips: r.results || [] });
   }
   if (q.get('trip')) {
@@ -524,6 +528,29 @@ async function fleet(request, env, url) {
     const until = (t.end || now) + 120e3, since = t.start - 60e3;
     const tr = await db.prepare('SELECT lat, lon, off, t FROM trail WHERE id = ? AND t >= ? AND t <= ? ORDER BY t').bind(t.dev, since, until).all();
     return json({ now, trip: Object.assign({}, t, { pts: t.pts ? JSON.parse(t.pts) : [] }), ev: e.results || [], trail: tr.results || [] });
+  }
+  if (q.get('arrive') && request.method === 'POST') {   // the manager records the arrival (written as such in the report)
+    const id = q.get('arrive');
+    const tr = await db.prepare('SELECT trip, dev, end FROM trips WHERE trip = ?').bind(id).first();
+    if (!tr) return json({ error: 'not_found' }, 404);
+    if (tr.end) return json({ ok: true, already: true });
+    const p = await db.prepare('SELECT lat, lon, trip FROM pos WHERE id = ?').bind(tr.dev).first();
+    const mx = await db.prepare('SELECT MAX(seq) AS m FROM ev WHERE trip = ?').bind(id).first();
+    const here = p && p.trip === id;
+    await db.batch([
+      db.prepare('INSERT INTO ev (trip, seq, kind, name, dir, lat, lon, s, t) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(id, ((mx && mx.m) || 0) + 100000, 'arrive', '到着（管理者が記録）', '', here ? p.lat : null, here ? p.lon : null, null, now),
+      db.prepare('UPDATE trips SET end = ? WHERE trip = ?').bind(now, id)
+    ]);
+    return json({ ok: true });
+  }
+  if (q.get('note') && request.method === 'POST') {   // a reason written to a ルート外 record (kept with the record, shown in the report)
+    let b = {}; try { b = await request.json(); } catch (e) { b = {}; }
+    const seq = Math.round(Number(b.seq)), text = fstr(String(b.text || '').trim(), 40);
+    if (!isFinite(seq)) return json({ error: 'bad_seq' }, 400);
+    await db.prepare("UPDATE ev SET name = ? WHERE trip = ? AND seq = ? AND kind IN ('off', 'back')")
+      .bind(text ? 'ルートから外れた（理由：' + text + '）' : 'ルートから外れた', q.get('note'), seq).run();
+    return json({ ok: true });
   }
   if (q.get('deltrip') && request.method === 'POST') {
     await db.batch([db.prepare('DELETE FROM ev WHERE trip = ?').bind(q.get('deltrip')), db.prepare('DELETE FROM trips WHERE trip = ?').bind(q.get('deltrip'))]);
